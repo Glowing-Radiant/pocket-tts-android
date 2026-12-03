@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Pocket TTS</string>
+    <string name="engine_name">Pocket TTS (on-device)</string>
+</resources>

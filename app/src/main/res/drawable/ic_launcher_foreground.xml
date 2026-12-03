@@ -1,0 +1,10 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- speech bubble -->
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M30,34h48a6,6 0,0 1,6 6v26a6,6 0,0 1,-6 6H50l-12,10v-10h-8a6,6 0,0 1,-6 -6V40a6,6 0,0 1,6 -6z" />
+    <!-- waveform -->
+    <path android:fillColor="#FF2E6BE6"
+        android:pathData="M38,50h4v6h-4zM46,45h4v16h-4zM54,41h4v24h-4zM62,46h4v14h-4zM70,50h4v6h-4z" />
+</vector>
