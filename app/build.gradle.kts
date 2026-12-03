@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -8,7 +10,7 @@ plugins {
 // Release signing credentials come from keystore.properties (git-ignored; for local release
 // builds) or from the environment (CI). Without them the release build falls back to the debug
 // key, so `assembleRelease` still works for anyone who clones this repository.
-val keystoreProperties = java.util.Properties().apply {
+val keystoreProperties = Properties().apply {
     val file = rootProject.file("keystore.properties")
     if (file.isFile) file.inputStream().use { load(it) }
 }
