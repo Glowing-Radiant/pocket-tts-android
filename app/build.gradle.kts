@@ -5,6 +5,23 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+// Release signing credentials come from keystore.properties (git-ignored; for local release
+// builds) or from the environment (CI). Without them the release build falls back to the debug
+// key, so `assembleRelease` still works for anyone who clones this repository.
+val keystoreProperties = java.util.Properties().apply {
+    val file = rootProject.file("keystore.properties")
+    if (file.isFile) file.inputStream().use { load(it) }
+}
+
+fun signingSetting(property: String, environment: String): String? =
+    (keystoreProperties.getProperty(property) ?: System.getenv(environment))?.takeIf { it.isNotBlank() }
+
+val releaseStoreFile = signingSetting("storeFile", "POCKET_TTS_KEYSTORE")?.let(::file)
+val releaseStorePassword = signingSetting("storePassword", "POCKET_TTS_KEYSTORE_PASSWORD")
+val releaseKeyAlias = signingSetting("keyAlias", "POCKET_TTS_KEY_ALIAS") ?: "pocket-tts"
+val releaseKeyPassword = signingSetting("keyPassword", "POCKET_TTS_KEY_PASSWORD") ?: releaseStorePassword
+val hasReleaseSigningKey = releaseStoreFile?.isFile == true && releaseStorePassword != null
+
 android {
     namespace = "dev.pockettts.android"
     compileSdk = 36
@@ -19,13 +36,29 @@ android {
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
 
+    signingConfigs {
+        if (hasReleaseSigningKey) {
+            create("release") {
+                storeFile = releaseStoreFile
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+                // minSdk is 26, so the v1 (JAR) signature is dead weight.
+                enableV1Signing = false
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Signed with the debug key so `assembleRelease` produces an installable APK out of the box.
-            signingConfig = signingConfigs.getByName("debug")
+            // The real release key when it is configured, otherwise the debug key so that
+            // `assembleRelease` still produces an installable APK out of the box.
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
     compileOptions {

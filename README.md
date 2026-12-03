@@ -135,8 +135,18 @@ measures latency and speed, clones a voice, and drives the real system `TextToSp
 Download `pocket-tts-android-<version>.apk` from the
 [latest release](https://github.com/Glowing-Radiant/pocket-tts-android/releases/latest) and install
 it (`adb install -r <file>`, or open the APK on the phone and allow installing from this source).
-The APK is signed with the standard Android debug key, so it will not upgrade over an install from
-a differently signed build: uninstall first if Android refuses.
+The APK is signed with the project's release key. Its certificate is
+
+```
+SHA-256  A7:14:F4:4F:E2:AD:48:B7:37:49:0E:45:AA:D7:53:F9:A2:17:8F:E3:02:4F:D1:47:2B:8C:30:A3:1B:8C:72:92
+CN=Pocket TTS for Android, O=Pocket TTS for Android
+```
+
+and you can check it with `apksigner verify --print-certs <file>`. Each release also ships a
+`.sha256` file for the APK itself (`sha256sum -c <file>.sha256`). Every release is built and
+signed by GitHub Actions from the tagged source, and the build fails if the signing certificate is
+not that one. Builds signed with a different key cannot upgrade an installed copy, so uninstall
+the old one first if Android refuses.
 
 Then enable it in *Settings → Accessibility → Text-to-speech output*, and download a language model
 from the app's **Models** tab before the first use. arm64-v8a and x86_64 are included; the APK is
@@ -149,6 +159,11 @@ JDK 17+ and the Android SDK (API 36) are needed:
 ```
 ./gradlew :app:assembleRelease     # app/build/outputs/apk/release/app-release.apk
 ```
+
+That falls back to the debug signing key, which is enough to install and test. To sign with a real
+key, copy `keystore.properties.example` to `keystore.properties` (git-ignored) and fill it in, or
+set `POCKET_TTS_KEYSTORE`, `POCKET_TTS_KEYSTORE_PASSWORD`, `POCKET_TTS_KEY_ALIAS` and
+`POCKET_TTS_KEY_PASSWORD` in the environment.
 
 ## Licences and use
 
