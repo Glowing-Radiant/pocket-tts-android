@@ -122,7 +122,8 @@ reference, given `POCKET_TTS_BUNDLE` (a bundle directory that also holds `alba.s
 
 * Token IDs match `sentencepiece` exactly, including byte fallback, emoji, and leading spaces.
 * The voice encoder matches within 2e-7.
-* The latents and audio are bit-identical with the same onnxruntime version (1.23.2).
+* The latents and audio are bit-identical when the reference uses the same onnxruntime version
+  as the app (`onnxruntime` in `gradle/libs.versions.toml`).
 * The time stretcher keeps pitch at 0.6× to 3.5× speed, and the pitch shift keeps duration.
 
 Whisper transcribes the generated speech correctly, including at 2× speed.
