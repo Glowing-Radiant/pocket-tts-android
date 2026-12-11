@@ -81,6 +81,9 @@ jobs:
           OUT="pocket-tts-android-${TAG}.apk"
           cp app/build/outputs/apk/release/app-release.apk "$OUT"
           sha256sum "$OUT" > "$OUT.sha256"
+          # Same APK under a fixed name, so the website can link to
+          # releases/latest/download/pocket-tts-android.apk and never go stale.
+          cp "$OUT" pocket-tts-android.apk
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "apk=$OUT" >> "$GITHUB_OUTPUT"
 
@@ -96,8 +99,8 @@ jobs:
           APK: ${{ steps.apk.outputs.apk }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$APK" "$APK.sha256" --clobber
+            gh release upload "$TAG" "$APK" "$APK.sha256" pocket-tts-android.apk --clobber
           else
-            gh release create "$TAG" "$APK" "$APK.sha256" \
+            gh release create "$TAG" "$APK" "$APK.sha256" pocket-tts-android.apk \
               --title "$TAG" --generate-notes
           fi
