@@ -116,7 +116,7 @@ object VoiceFile {
     }
 
     private fun isUsable(embedding: File) = runCatching {
-        VoicePrompt.Embedding.load(embedding).let { e -> e.dim == 1024 && e.frames in 1..1000 && e.data.all { it.isFinite() } }
+        VoicePrompt.Embedding.load(embedding).let { e -> (e.dim == 1024 || e.dim == 512) && e.frames in 1..1000 && e.data.all { it.isFinite() } }
     }.getOrDefault(false)
 
     private fun notAVoiceFile(cause: Throwable? = null) = InvalidFile("This is not a Pocket TTS voice file.", cause)

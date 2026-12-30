@@ -39,7 +39,9 @@ Nothing leaves the phone. Downloading models and built-in voices is the only net
 
 | Language | Model | Voices | Cloning |
 |---|---|---|---|
-| English | Kyutai `english_2026-04` (ONNX by KevinAHM) | 27 Kyutai voices | yes |
+| English, December 2026 (default) | Kyutai `english_2026-10_wer_rl` (ONNX by [stephvax](https://huggingface.co/stephvax/pocket-tts-onnx)) | 27 Kyutai voices | yes |
+| English, small (56 MB) | Kyutai `english_18m_refl_2026-10` (ONNX by [btxev3](https://huggingface.co/btxev3/pocket-tts-onnx)) | 27 Kyutai voices | yes |
+| English, April 2026 | Kyutai `english_2026-04` (ONNX by KevinAHM) | 27 Kyutai voices | yes |
 | German, Spanish, Italian, Portuguese | Kyutai, 6-layer and 24-layer | 27 Kyutai voices | yes |
 | French | Kyutai, 24-layer | 27 Kyutai voices | yes |
 | Dutch | Kyutai (ONNX by lineofflight) | 27 Kyutai voices | no (no encoder in the export) |

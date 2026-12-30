@@ -53,9 +53,9 @@ class PocketApp : Application() {
         storage = AppStorage(this)
         prefs = Prefs(this)
         voices = VoiceStore(this, storage)
-        models = ModelStore(storage, scope) { voices }
+        models = ModelStore(storage, scope, { engines.chosenVoice(it) }) { voices }
         engines = EngineManager(models, voices, prefs)
-        systemVoices = SystemVoices(models, voices)
+        systemVoices = SystemVoices(models, voices, prefs::bundleForLanguage)
         if (!storage.isUnlocked) {
             Log.i(TAG, "Started before the first unlock")
             ContextCompat.registerReceiver(this, object : BroadcastReceiver() {

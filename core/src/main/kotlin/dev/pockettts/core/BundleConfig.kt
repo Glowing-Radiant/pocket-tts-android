@@ -57,10 +57,26 @@ data class BundleConfig(
     val eosThreshold: Float? = null,
     val defaultTemperature: Float? = null,
     val lsdSteps: Int? = null,
+    val sampler: Sampler = Sampler.FLOW,
+    /** Positions the transformer was trained for, given by exports whose cache grows as it fills. */
+    val maxPositions: Int? = null,
+    /** Characters the training data lacks and what to say instead; null = [TextProcessor.replacementsFor]. */
+    val replaceCharacters: Map<String, String>? = null,
 ) {
+    /** How the sampler head turns noise into a frame. */
+    enum class Sampler {
+        /** The head gives a direction, followed in one or more steps. */
+        FLOW,
+        /** The head gives the frame itself, in one step ("drifting"). */
+        DIRECT,
+    }
+
+    /** The transformer's cache starts empty and gets longer with every frame. */
+    val hasGrowingCache: Boolean get() = flowLmState.firstOrNull { it.key == "cache" }?.shape?.getOrNull(2) == 0L
+
     /** Number of positions of the transformer KV cache, which bounds voice + text + audio frames. */
     val kvCacheLength: Int
-        get() = flowLmState.firstOrNull { it.key == "cache" }?.shape?.getOrNull(2)?.toInt() ?: 1000
+        get() = flowLmState.firstOrNull { it.key == "cache" }?.shape?.getOrNull(2)?.toInt()?.takeIf { it > 0 } ?: maxPositions ?: 1000
 
     companion object {
         private val json = Json { ignoreUnknownKeys = true }
@@ -99,6 +115,13 @@ data class BundleConfig(
                 eosThreshold = o.double("eos_threshold")?.toFloat(),
                 defaultTemperature = o.double("default_temperature")?.toFloat(),
                 lsdSteps = o.int("lsd_steps"),
+                sampler = when (val type = o.str("flow_type")) {
+                    null, "lsd" -> Sampler.FLOW
+                    "drifting" -> Sampler.DIRECT
+                    else -> error("This model needs a newer version of the app (sampler $type)")
+                },
+                maxPositions = o.int("flow_lm_max_positions"),
+                replaceCharacters = (o["replace_characters"] as? JsonObject)?.mapValues { (_, v) -> (v as JsonPrimitive).content },
             )
         }
 

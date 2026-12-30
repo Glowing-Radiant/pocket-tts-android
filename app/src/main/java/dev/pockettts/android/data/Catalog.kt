@@ -51,6 +51,10 @@ data class BundleSpec(
     val overrides: String? = null,
     /** Language folder in kyutai/pocket-tts-without-voice-cloning for [BuiltinVoice.Kind.KYUTAI_STATE] voices. */
     val kyutaiVoices: String? = null,
+    /** Revision of that repository which has the voices for this model. */
+    val kyutaiVoicesRev: String = Catalog.VOICES_REV,
+    /** Tells this model apart from others of its language in voice names, e.g. "December" or "small". */
+    val edition: String = "",
 ) {
     val languageTag: String get() = locale.toLanguageTag()
     /** Custom (cloned) voices need the model's own voice encoder. */
@@ -61,6 +65,8 @@ data class BundleSpec(
 object Catalog {
     // Pinned revisions so a model update upstream cannot silently change installed behaviour.
     private val KEVIN = HfSource("KevinAHM/pocket-tts-onnx", "58a6d00cf13d239b6748cb0769f35c580a8f606c")
+    private val STEPHVAX = HfSource("stephvax/pocket-tts-onnx", "2e4b52667ad0a0f45de61b0bf5065d320c0bdb28", "onnx/english_2026-10_wer_rl/")
+    private val BTXEV3 = HfSource("btxev3/pocket-tts-onnx", "042402264d4543bf193bf3f1c6320679fc354674", "english_18m_refl_2026-10/")
     const val VOICES_REPO = "kyutai/pocket-tts-without-voice-cloning"
     const val VOICES_REV = "a7056f505a4a8ca72d8b5fb1440071d6f1a35739"
     const val CLIPS_REPO = "kyutai/tts-voices"
@@ -134,7 +140,25 @@ object Catalog {
     private val DUTCH = HfSource("lineofflight/pocket-tts-onnx", "ce39866d523c9267070bfbd6a76f6a9d2ae66be5", "onnx/dutch/")
 
     val bundles = listOf(
-        kyutai("english_2026-04", "English", Locale.US, 6, 185, "Kyutai's April 2026 English model. Recommended.", "alba"),
+        // The first model of a language is its default; see [preferred].
+        BundleSpec(
+            "english_2026-10_wer_rl", "English (December 2026)", Locale.US, 6, 183,
+            "Kyutai's newest English model, trained to misread fewer words. Recommended.",
+            STEPHVAX, KEVIN_FILES,
+            "Kyutai Pocket TTS (weights CC BY 4.0); ONNX export by stephvax with PocketTTS.cpp.",
+            kyutaiVoices, "alba", kyutaiVoices = "english_2026-10_wer_rl",
+            kyutaiVoicesRev = "0fc18535ef60b43603130f82832a2b6dbbe6b04b", edition = "December",
+        ),
+        BundleSpec(
+            "english_18m_refl_2026-10", "English (small)", Locale.US, 8, 56,
+            "Kyutai's small English model: a quick download that starts speaking sooner.",
+            BTXEV3,
+            listOf("bundle.json", "tokenizer.model", "bos_before_voice.npy", "flow_lm_main_int8.onnx", "flow_lm_flow.onnx", "mimi_decoder.onnx", "text_conditioner.onnx", "mimi_encoder_int8.onnx"),
+            "Kyutai Pocket TTS 18M (weights CC BY 4.0); ONNX export by btxev3.",
+            kyutaiVoices, "alba", kyutaiVoices = "english_18m_refl_2026-10", edition = "small",
+        ),
+        // Its voices are plain "Alba, English" because apps have saved that name.
+        kyutai("english_2026-04", "English (April 2026)", Locale.US, 6, 185, "Kyutai's earlier English model, for phones that already use it.", "alba"),
         kyutai("german", "Deutsch", Locale.GERMANY, 6, 185, "German, fast 6-layer model.", "juergen"),
         kyutai("german_24l", "Deutsch (24 layers)", Locale.GERMANY, 24, 330, "Higher quality, about 3x slower.", "juergen"),
         kyutai("french_24l", "Français (24 layers)", Locale.FRANCE, 24, 330, "French.", "estelle"),
@@ -211,6 +235,14 @@ object Catalog {
 
     fun bundle(id: String) = bundles.firstOrNull { it.id == id }
 
+    /**
+     * Of [installed] models of one language, the one Android speaks with: the user's [choice], else
+     * the first six-layer one listed. Smaller and larger models are only the default on their own.
+     */
+    fun preferred(installed: List<BundleSpec>, choice: String?): BundleSpec? =
+        installed.firstOrNull { it.id == choice }
+            ?: installed.minWithOrNull(compareBy<BundleSpec> { it.layers }.thenBy { bundles.indexOf(it) })
+
     /** A Kyutai voice by key (used for "clone from Kyutai's library"). */
     fun builtin(key: String) = kyutaiVoices.firstOrNull { it.key == key }
 
@@ -219,7 +251,7 @@ object Catalog {
     /** URL of a model's built-in voice file. */
     fun voiceUrl(spec: BundleSpec, v: BuiltinVoice): String = when (v.kind) {
         BuiltinVoice.Kind.KYUTAI_STATE ->
-            "https://huggingface.co/$VOICES_REPO/resolve/$VOICES_REV/languages/${spec.kyutaiVoices ?: spec.id}/embeddings/${v.key}.safetensors"
+            "https://huggingface.co/$VOICES_REPO/resolve/${spec.kyutaiVoicesRev}/languages/${spec.kyutaiVoices ?: spec.id}/embeddings/${v.key}.safetensors"
         else -> v.url!!
     }
 

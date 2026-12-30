@@ -58,7 +58,7 @@ fun ModelsScreen(app: PocketApp) {
                             Text(spec.credit, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if (installedHere.size > 1 && st == BundleStatus.Installed) {
-                            val chosen = remember(prefsRev) { app.prefs.bundleForLanguage(lang) ?: installedHere.minBy { it.layers }.id }
+                            val chosen = remember(prefsRev) { Catalog.preferred(installedHere, app.prefs.bundleForLanguage(lang))?.id }
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 RadioButton(selected = chosen == spec.id, onClick = { app.prefs.setBundleForLanguage(lang, spec.id); app.engines.release() })
                                 Text("System", style = MaterialTheme.typography.labelSmall)

@@ -7,7 +7,12 @@ import java.util.Locale
  * that name to the user. So it is made to be read: "Alba, English" or "Dad, German 24 layers".
  * The model is part of it because names must be unique across all installed models.
  */
-class SystemVoices(private val models: ModelStore, private val voices: VoiceStore) {
+class SystemVoices(
+    private val models: ModelStore,
+    private val voices: VoiceStore,
+    /** The model the user chose for a language, if any. */
+    private val choice: (String) -> String? = { null },
+) {
     class Entry(val spec: BundleSpec, val voiceId: String, val name: String)
 
     private class Snapshot(val key: Any, val entries: List<Entry>) {
@@ -31,19 +36,38 @@ class SystemVoices(private val models: ModelStore, private val voices: VoiceStor
     fun nameOf(bundle: String, voiceId: String): String? =
         snapshot().entries.firstOrNull { it.spec.id == bundle && it.voiceId == voiceId }?.name
 
-    /** The usable voice called [name]; also understands the names used before 0.2, which apps may have saved. */
+    /**
+     * The usable voice called [name]; also understands the names used before 0.2, which apps may have
+     * saved. If its model is gone, the same voice of another model of that language takes over.
+     */
     fun find(name: String?): Entry? {
         if (name == null) return null
         val s = snapshot()
-        return s.byName[name] ?: s.entries.firstOrNull { oldName(it) == name }
+        return s.byName[name] ?: s.entries.firstOrNull { oldName(it) == name } ?: standIn(name, s)
     }
 
-    private fun oldName(e: Entry) = "pocket-${e.spec.id}-${e.voiceId.replaceFirst(':', '-')}"
+    private fun standIn(name: String, s: Snapshot): Entry? {
+        for (gone in Catalog.bundles) {
+            val same = s.entries.filter { it.spec.id != gone.id && it.spec.locale.language == gone.locale.language }
+            val matches = same.filter { name == "${it.name.removeSuffix(", ${modelLabel(it.spec)}")}, ${modelLabel(gone)}" || name == oldName(gone, it.voiceId) }
+            if (matches.isEmpty()) continue
+            val model = Catalog.preferred(matches.map { it.spec }, choice(gone.locale.language))
+            return matches.first { it.spec == model }
+        }
+        return null
+    }
+
+    private fun oldName(e: Entry) = oldName(e.spec, e.voiceId)
+    private fun oldName(spec: BundleSpec, voiceId: String) = "pocket-${spec.id}-${voiceId.replaceFirst(':', '-')}"
 
     companion object {
         /** Always in English, so a saved voice stays valid when the phone's language changes. */
         fun modelLabel(spec: BundleSpec): String =
-            spec.locale.getDisplayLanguage(Locale.ENGLISH) + if (spec.layers == 6) "" else " ${spec.layers} layers"
+            spec.locale.getDisplayLanguage(Locale.ENGLISH) + when {
+                spec.edition.isNotEmpty() -> " ${spec.edition}"
+                spec.layers != 6 -> " ${spec.layers} layers"
+                else -> ""
+            }
 
         /** [name], or "[name] 2", "[name] 3"... if it is taken. Case is ignored: names are mostly heard. */
         fun unique(name: String, taken: Collection<String>): String {

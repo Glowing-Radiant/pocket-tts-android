@@ -41,6 +41,24 @@ class RawTensor(val dtype: String, val shape: LongArray, val data: ByteBuffer) {
     }
 }
 
+/** Bits of the half-precision float nearest to [f]; Android has a built-in one, desktop Java 17 does not. */
+internal fun floatToHalf(f: Float): Short {
+    val bits = f.toRawBits()
+    val sign = (bits ushr 16) and 0x8000
+    val a = Math.abs(f)
+    val h = when {
+        f.isNaN() -> 0x7E00
+        a >= 65520f -> 0x7C00 // rounds to infinity
+        a < 6.1035156e-5f -> Math.rint(a * 16777216.0).toInt() // subnormal: multiples of 2^-24
+        else -> {
+            val m = bits and 0x7FFFFFFF
+            val rounded = (m + 0x0FFF + ((m ushr 13) and 1)) ushr 13 // to nearest, ties to even
+            rounded - (112 shl 10)
+        }
+    }
+    return (sign or h).toShort()
+}
+
 /** Reader/writer for the `.safetensors` format (F32, F16, BF16, I64, I32 tensors). */
 object Safetensors {
     private val json = Json { ignoreUnknownKeys = true }

@@ -45,9 +45,7 @@ class PocketTtsService : TextToSpeechService() {
         if (iso3Lang.isNullOrEmpty()) return null
         val installed = app.models.installed().filter { safeIso3(it.locale) == iso3Lang.lowercase() }
         if (installed.isEmpty()) return null
-        val lang2 = installed.first().locale.language
-        app.prefs.bundleForLanguage(lang2)?.let { pref -> installed.firstOrNull { it.id == pref }?.let { return it.id } }
-        return installed.minByOrNull { it.layers }!!.id
+        return Catalog.preferred(installed, app.prefs.bundleForLanguage(installed.first().locale.language))?.id
     }
 
     private fun safeIso3(l: Locale) = runCatching { l.isO3Language }.getOrDefault("")

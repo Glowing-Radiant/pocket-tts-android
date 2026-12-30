@@ -68,6 +68,41 @@ class VoiceTransferTest {
         assertNull(p.system.find("पापा, Hindi"))
     }
 
+    @Test fun twoEnglishModelsKeepTheirVoicesApart() {
+        val p = Phone("a"); p.install("english_2026-04", "english_2026-10_wer_rl")
+        // The older name must not change: apps have saved it.
+        assertEquals("Alba, English", p.system.nameOf("english_2026-04", "b:alba"))
+        assertEquals("Alba, English December", p.system.nameOf("english_2026-10_wer_rl", "b:alba"))
+        assertEquals("english_2026-10_wer_rl", p.system.find("Alba, English December")!!.spec.id)
+    }
+
+    @Test fun aSavedVoiceOutlivesItsModel() {
+        val p = Phone("a"); p.install("english_2026-10_wer_rl", "english_18m_refl_2026-10", "hindi")
+        val dad = p.add("Dad", 0.05)
+        // April was removed, or the settings came from another phone. December stands in, before small.
+        for (name in listOf("Alba, English", "pocket-english_2026-04-b-alba"))
+            assertEquals(name, "english_2026-10_wer_rl" to "b:alba", p.system.find(name)!!.let { it.spec.id to it.voiceId })
+        assertEquals("english_2026-10_wer_rl" to "c:$dad", p.system.find("Dad, English")!!.let { it.spec.id to it.voiceId })
+        assertEquals("english_18m_refl_2026-10", p.system.find("Alba, English small")!!.spec.id)
+        assertNull("Marius is not on this phone", p.system.find("Marius, English"))
+        assertNull("never another language", p.system.find("Alba, German"))
+        // While April is there, its names mean April.
+        p.install("english_2026-04"); p.voices.refresh()
+        assertEquals("english_2026-04", p.system.find("Alba, English")!!.spec.id)
+    }
+
+    @Test fun decemberIsTheDefaultUnlessTheUserChose() {
+        val (december, small, april) = listOf("english_2026-10_wer_rl", "english_18m_refl_2026-10", "english_2026-04").map { Catalog.bundle(it)!! }
+        assertEquals(december, Catalog.preferred(listOf(april, small, december), null))
+        assertEquals(april, Catalog.preferred(listOf(april, small, december), april.id))
+        assertEquals("a removed choice", december, Catalog.preferred(listOf(small, december), april.id))
+        assertEquals(april, Catalog.preferred(listOf(small, april), null))
+        assertEquals(small, Catalog.preferred(listOf(small), null))
+        val german = Catalog.bundles.filter { it.locale.language == "de" }
+        assertEquals("german", Catalog.preferred(german.reversed(), null)!!.id)
+        assertNull(Catalog.preferred(emptyList(), "x"))
+    }
+
     @Test fun everyVoiceOfEveryModelHasItsOwnName() {
         val names = Catalog.bundles.flatMap { b -> b.voices.map { "${it.label}, ${SystemVoices.modelLabel(b)}" } }
         assertEquals(names.size, names.toSet().size)

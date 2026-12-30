@@ -106,7 +106,7 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
     val config: BundleConfig = BundleConfig.load(File(bundleDir, "bundle.json"))
     val tokenizer: SentencePieceTokenizer = SentencePieceTokenizer.load(File(bundleDir, config.tokenizerFile))
     val sampleRate: Int get() = config.sampleRate
-    private val replacements = TextProcessor.replacementsFor(config.bundleName)
+    private val replacements = config.replaceCharacters ?: TextProcessor.replacementsFor(config.bundleName)
 
     private val env: OrtEnvironment = OrtEnvironment.getEnvironment()
     private val textConditioner: OrtSession
@@ -132,6 +132,11 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
     /** Recurrent state layouts: from bundle.json, or inferred from the graphs when it has none. */
     private lateinit var lmState: List<StateEntry>
     private lateinit var mimiStateList: List<StateEntry>
+    /**
+     * Frames the decoder can look back on, if its memory wraps around (PocketTTS.cpp's exporter).
+     * A batch overwrites the oldest ones before it reads them, so past this point batches must be small.
+     */
+    private val decoderMemoryFrames: Int
     private val lmNs = java.util.concurrent.atomic.AtomicLong()
     private val flowNs = java.util.concurrent.atomic.AtomicLong()
     /** Time spent creating the ONNX sessions. */
@@ -143,13 +148,15 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
         lmMain = session(patchedLm(modelFile("flow_lm_main", lmCandidates())), options.lmThreads)
         lmFlow = session(modelFile("flow_lm_flow"), 1)
         decoder = session(modelFile("mimi_decoder", allowInt8 = options.decoderPrecision == EngineOptions.Precision.INT8), options.decoderThreads, options.decoderXnnpack)
-        kvCacheLength = declaredKvLength(lmMain)
+        kvCacheLength = if (!config.hasGrowingCache) declaredKvLength(lmMain) else if (options.kvCacheLength > 0) min(options.kvCacheLength, nativeKv) else nativeKv
         lmState = if (config.flowLmState.isNotEmpty()) config.flowLmState.map { e ->
-            if (kvCacheLength != nativeKv && e.shape.any { it == nativeKv.toLong() })
+            if (!config.hasGrowingCache && kvCacheLength != nativeKv && e.shape.any { it == nativeKv.toLong() })
                 e.copy(shape = LongArray(e.shape.size) { i -> if (e.shape[i] == nativeKv.toLong()) kvCacheLength.toLong() else e.shape[i] })
             else e
-        } else inferStates(lmMain)
+        } else nameLmStates(inferStates(lmMain))
         mimiStateList = config.mimiState.ifEmpty { inferStates(decoder) }
+        decoderMemoryFrames = if (config.mimiState.isNotEmpty()) Int.MAX_VALUE else
+            mimiStateList.firstOrNull { it.shape.size == 4 }?.let { (it.shape[1] / DECODER_STEPS_PER_FRAME).toInt() } ?: Int.MAX_VALUE
         lmInit = lmState.map { createFilled(it) }.toTypedArray()
         mimiInit = mimiStateList.map { createFilled(it) }.toTypedArray()
         loadMs = (System.nanoTime() - t0) / 1_000_000
@@ -167,7 +174,7 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
         // Older versions kept a patched copy next to the original; drop it.
         File(bundleDir, ".patched").deleteRecursively()
         bundleDir.listFiles()?.filter { Regex(""".*\.kv\d+\.(onnx|ok|tmp)""").matches(it.name) }?.forEach { it.delete() }
-        if (target in 128 until nativeKv && nativeKv in 128..16383) {
+        if (!config.hasGrowingCache && target in 128 until nativeKv && nativeKv in 128..16383) {
             runCatching { OnnxShapePatcher.patchFile(file, nativeKv, target) }
                 .onFailure { System.err.println("KV cache patch skipped: $it") }
         }
@@ -204,6 +211,20 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
                 require(outName in outs) { "Graph has state input $name but no output $outName" }
                 StateEntry(i, name, outName, "", "", dtype, "zeros", LongArray(ti.shape.size) { d -> maxOf(0L, ti.shape[d]) })
             }
+    }
+
+    /**
+     * Names the transformer states of PocketTTS.cpp's exporter, so saved voices can be mapped onto
+     * them: per layer the keys and the values `[1, positions, heads, dim]`, then the position.
+     */
+    private fun nameLmStates(states: List<StateEntry>): List<StateEntry> {
+        val split = states.isNotEmpty() && states.size % 3 == 0 && states.chunked(3).all { (k, v, step) ->
+            k.shape.size == 4 && v.shape.contentEquals(k.shape) && step.dtype == "int64" && step.elementCount == 1L
+        }
+        if (!split) return states
+        return states.mapIndexed { i, e ->
+            e.copy(module = "transformer.layers.${i / 3}.self_attn", key = listOf(CACHE_KEYS, CACHE_VALUES, "step")[i % 3])
+        }
     }
 
     private fun modelFile(stem: String, allowInt8: Boolean = options.precision == EngineOptions.Precision.INT8): File =
@@ -351,8 +372,24 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
                 }
                 src = RawTensor("I64", longArrayOf(1), ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(0, step))
             }
-            if (src == null) createFilled(e) else adapt(src, e)
+            if (e.key == CACHE_KEYS || e.key == CACHE_VALUES) src = module["cache"]?.half(if (e.key == CACHE_KEYS) 0 else 1)
+            // Without this the voice would be ignored, and the model would speak in a random one.
+            require(src != null || e.key !in listOf("cache", CACHE_KEYS, CACHE_VALUES)) { "This voice was made for another model" }
+            when {
+                src == null -> createFilled(e)
+                // A growing cache is exactly as long as what it holds.
+                e.key == "cache" && config.hasGrowingCache ->
+                    adapt(src, e.copy(shape = e.shape.copyOf().also { it[2] = min(src.shape[2], promptFramesOf(tensors).toLong()) }))
+                else -> adapt(src, e)
+            }
         }
+    }
+
+    /** Half [i] of a saved `[2, ...]` cache, which holds the keys and the values in one tensor. */
+    private fun RawTensor.half(i: Int): RawTensor {
+        require(shape.size == 5 && shape[0] == 2L) { "This voice was made for another model" }
+        val all = floats()
+        return RawTensor.ofFloats(shape.copyOfRange(1, 5), all.copyOfRange(i * all.size / 2, (i + 1) * all.size / 2))
     }
 
     private fun adapt(src: RawTensor, e: StateEntry): OnnxTensor {
@@ -374,6 +411,13 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
                 val t = LongArray(n) { if (e.fill == "ones") 1L else 0L }
                 if (s.size == n) s.copyInto(t) else for (i in 0 until min(n, s.size)) t[i] = s[i]
                 return OnnxTensor.createTensor(env, LongBuffer.wrap(t), e.shape)
+            }
+            "float16" -> {
+                val t = FloatArray(n)
+                sliceCopy(src.floats(), src.shape, t, e.shape)
+                val bb = ByteBuffer.allocateDirect(n * 2).order(ByteOrder.nativeOrder())
+                for (i in 0 until n) if (t[i] != 0f) bb.putShort(i * 2, floatToHalf(t[i]))
+                return OnnxTensor.createTensor(env, bb, e.shape, OnnxJavaType.FLOAT16)
             }
             else -> return createFilled(e)
         }
@@ -502,6 +546,7 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
         var frames = 0
         var samples = 0L
         var decodedPackets = 0
+        var framesInChunk = 0 // since the decoder's memory was last cleared
         val pending = ArrayList<FloatArray>()
         var failure: Throwable? = null
 
@@ -527,6 +572,7 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
             closeAll(mimiState)
             mimiState = next
             frames += n
+            framesInChunk += n
             samples += pcm.size
             decodedPackets++
             if (firstAudioNs == 0L) firstAudioNs = System.nanoTime()
@@ -534,6 +580,7 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
         }
 
         val maxBatch = max(1, params.maxChunkFrames)
+        fun batchLimit() = min(maxBatch, max(SMALL_BATCH, decoderMemoryFrames - framesInChunk))
         val rate = params.playbackRate.coerceIn(0.1f, 10f)
 
         /** Seconds of decoded audio not yet played, assuming playback started at the first packet. */
@@ -547,13 +594,13 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
             return when {
                 b < 0.4 -> 1
                 b < 1.2 -> min(4, maxBatch)
-                else -> maxBatch
+                else -> batchLimit()
             }
         }
 
         fun maybeDecode() {
             while (pending.isNotEmpty() && !cancel.isCancelled && pending.size >= targetSize()) {
-                decode(min(pending.size, maxBatch))
+                decode(min(pending.size, batchLimit()))
             }
         }
 
@@ -572,8 +619,8 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
                             pending.add(entry.v)
                         }
                         Item.ChunkEnd -> {
-                            while (pending.isNotEmpty() && !cancel.isCancelled) decode(min(pending.size, maxBatch))
-                            closeAll(mimiState); mimiState = null
+                            while (pending.isNotEmpty() && !cancel.isCancelled) decode(min(pending.size, batchLimit()))
+                            closeAll(mimiState); mimiState = null; framesInChunk = 0
                         }
                         Item.Done -> break@loop
                         is Item.Failed -> { failure = entry.e; break@loop }
@@ -659,7 +706,13 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
                         params.noiseClamp?.let { c -> v = v.coerceIn(-c, c) }
                         x[i] = v
                     }
-                    for (k in 0 until lsd) {
+                    if (config.sampler == BundleConfig.Sampler.DIRECT) {
+                        val noise = floatTensor(x, 1, latentDim.toLong())
+                        val tf = System.nanoTime()
+                        lmFlow.run(mapOf("c" to out.conditioning, "x" to noise)).use { r -> (r.get(0) as OnnxTensor).floatBuffer.get(x) }
+                        flowNs.addAndGet(System.nanoTime() - tf)
+                        noise.close()
+                    } else for (k in 0 until lsd) {
                         val xt = floatTensor(x, 1, latentDim.toLong())
                         val tf = System.nanoTime()
                         lmFlow.run(mapOf("c" to out.conditioning, "s" to sArr[k], "t" to tArr[k], "x" to xt)).use { r ->
@@ -680,6 +733,25 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
             textEmb.close(); emptySeq.close(); emptyText.close()
             sArr.forEach { it.close() }; tArr.forEach { it.close() }
         }
+    }
+
+    /** Saved position 0 of every layer's keys and values, to compare voices in tests. */
+    internal fun firstPosition(voice: ConditionedVoice): List<FloatArray> =
+        lmState.indices.filter { "cache" in lmState[it].key }.flatMap { i ->
+            val b = voice.state[i].floatBuffer // widened from half precision
+            val s = voice.state[i].info.shape
+            val size = (s[s.size - 2] * s[s.size - 1]).toInt()
+            val starts = if (s.size == 4) listOf(0) else listOf(0, b.capacity() / 2) // keys and values in one
+            starts.map { at -> FloatArray(size) { b.get(at + it) } }
+        }
+
+    private companion object {
+        const val CACHE_KEYS = "cache_k"
+        const val CACHE_VALUES = "cache_v"
+        /** Mimi's decoder transformer runs at 200 steps per second, for 12.5 frames. */
+        const val DECODER_STEPS_PER_FRAME = 16
+        /** Costs little speed, and stays within a few percent of decoding frame by frame. */
+        const val SMALL_BATCH = 4
     }
 
     override fun close() {

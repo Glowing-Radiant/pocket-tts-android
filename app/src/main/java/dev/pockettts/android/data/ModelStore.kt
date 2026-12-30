@@ -27,7 +27,13 @@ sealed class BundleStatus {
 }
 
 /** Installed language models under `models/<bundle>/` in boot storage (see [AppStorage]). */
-class ModelStore(private val storage: AppStorage, private val scope: CoroutineScope, private val voices: () -> VoiceStore) {
+class ModelStore(
+    private val storage: AppStorage,
+    private val scope: CoroutineScope,
+    /** The voice id the user already chose for a model, or for another one of its language. */
+    private val chosenVoice: (String) -> String? = { null },
+    private val voices: () -> VoiceStore,
+) {
     private val jobs = HashMap<String, Job>()
     private val _status = MutableStateFlow(Catalog.bundles.associate { it.id to statusOnDisk(it.id) })
     val status: StateFlow<Map<String, BundleStatus>> = _status
@@ -95,9 +101,11 @@ class ModelStore(private val storage: AppStorage, private val scope: CoroutineSc
                     }
                 }
                 spec.overrides?.let { File(dir, BundleConfig.OVERRIDES_FILE).writeText(it) }
-                // A ready-made voice so the model is usable right away.
-                runCatching { voices().downloadBuiltin(bundle, spec.defaultVoice) }
-                    .onFailure { Log.w(TAG, "default voice download failed", it) }
+                // A ready-made voice so the model is usable right away, and the one the user is used to.
+                val chosen = chosenVoice(bundle)?.takeIf { it.startsWith("b:") }?.removePrefix("b:")?.takeIf { spec.voice(it) != null }
+                for (v in listOfNotNull(spec.defaultVoice, chosen).distinct()) {
+                    runCatching { voices().downloadBuiltin(bundle, v) }.onFailure { Log.w(TAG, "voice $v download failed", it) }
+                }
                 File(dir, MARKER).writeText(System.currentTimeMillis().toString())
                 set(bundle, BundleStatus.Installed)
             } catch (c: kotlinx.coroutines.CancellationException) {

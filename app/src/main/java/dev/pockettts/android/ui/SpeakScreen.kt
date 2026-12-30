@@ -99,7 +99,7 @@ fun SpeakScreen(app: PocketApp, openModels: () -> Unit, openVoices: () -> Unit) 
         Column(Modifier.padding(16.dp)) {
             SectionCard {
                 Text("Welcome to Pocket TTS", style = MaterialTheme.typography.titleLarge)
-                Text("Kyutai's Pocket TTS runs fully on your phone. Download a language model (about 185 MB) to start.")
+                Text("Kyutai's Pocket TTS runs fully on your phone. Download a language model (56 to 330 MB) to start.")
                 Button(onClick = openModels) { Text("Get a model") }
             }
         }

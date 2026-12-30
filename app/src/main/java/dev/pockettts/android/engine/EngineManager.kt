@@ -116,10 +116,18 @@ class EngineManager(
         loaded.values.forEach { it.voices.remove(voiceId)?.close() }
     }
 
+    /** The default voice the user set for [bundle]; for a newly added model, the one of another model of its language. */
+    fun chosenVoice(bundle: String): String? {
+        prefs.defaultVoice(bundle)?.let { return it }
+        val language = Catalog.bundle(bundle)?.locale?.language ?: return null
+        val others = models.installed().filter { it.id != bundle && it.locale.language == language && prefs.defaultVoice(it.id) != null }
+        return Catalog.preferred(others, prefs.bundleForLanguage(language))?.let { prefs.defaultVoice(it.id) }
+    }
+
     /** Picks the voice to use for [bundle]: [requested] if usable, else the default, else any. */
     fun resolveVoice(bundle: String, requested: String?): String? {
         if (requested != null && voices.exists(bundle, requested)) return requested
-        prefs.defaultVoice(bundle)?.takeIf { voices.exists(bundle, it) }?.let { return it }
+        chosenVoice(bundle)?.takeIf { voices.exists(bundle, it) }?.let { return it }
         val def = "b:" + Catalog.defaultVoiceFor(bundle)
         if (voices.exists(bundle, def)) return def
         return voices.voicesFor(bundle).firstOrNull()?.id

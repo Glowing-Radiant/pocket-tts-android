@@ -14,6 +14,10 @@ class MultiBundleTest {
     private class Case(val dir: String, val voice: String, val text: String, val overrides: String? = null)
 
     private val cases = listOf(
+        Case("english_18m_refl_2026-10", "voices/alba.safetensors", "Hello! It's 7:45, and you have 3 new messages. The meeting moved to 2026."),
+        Case("english_18m_refl_2026-10", "voices/marius.safetensors", "Hello! It's 7:45, and you have three new messages."),
+        Case("english_2026-10_wer_rl", "voices/alba.safetensors", "Hello! It's 7:45, and you have 3 new messages. The meeting moved to 2026."),
+        Case("english_2026-10_wer_rl", "voices/marius.safetensors", "Hello! It's 7:45, and you have three new messages."),
         Case("hindi", "../english_2026-04/casual.wav", "आज का दिन बहुत अच्छा है। मैं आपकी कैसे मदद कर सकता हूँ", """{"eos_threshold": -1.0}"""),
         Case("hindi", "../english_2026-04/casual.wav", "आज मौसम बहुत सुहावना है और बाज़ार में काफ़ी भीड़ है आप कैसे हैं मुझे आपसे बात करके बहुत खुशी हुई", """{"eos_threshold": -1.0}"""),
         Case("tamil", "sample_geetha.wav", "வணக்கம். இன்று வானிலை மிகவும் நன்றாக இருக்கிறது."),
