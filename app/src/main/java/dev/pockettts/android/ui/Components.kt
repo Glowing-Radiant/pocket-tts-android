@@ -32,6 +32,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -115,13 +117,14 @@ fun LabeledSlider(
     help: String? = null,
 ) {
     Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth()) {
+        // The slider itself says both, so a screen reader has one stop instead of three.
+        Row(Modifier.fillMaxWidth().clearAndSetSemantics {}) {
             Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
             Text(valueText(value), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
         }
         Slider(
             value = value, onValueChange = onChange, valueRange = range, steps = steps,
-            modifier = Modifier.semantics { stateDescription = "$label ${valueText(value)}" },
+            modifier = Modifier.semantics { contentDescription = label; stateDescription = valueText(value) },
         )
         if (help != null) Text(help, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }

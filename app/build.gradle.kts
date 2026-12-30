@@ -68,6 +68,8 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { compose = true }
+    // Unit tests run the storage code on the PC; the few Android calls in it (logging) do nothing there.
+    testOptions { unitTests.isReturnDefaultValues = true }
     packaging {
         jniLibs { useLegacyPackaging = false }
     }

@@ -74,14 +74,14 @@ class BootStorageTest {
             assertEquals(listOf("hindi" to "c:two"), voices.syncBootVoices(mapOf("hindi" to "c:two")))
             assertTrue(voices.syncBootVoices(mapOf("hindi" to "c:one", "tamil" to "b:geetha")).isEmpty())
             val files = File(root, "boot").walkTopDown().filter { it.isFile }.map { it.name }.toList()
-            assertEquals(listOf("one.safetensors"), files)
+            assertEquals(setOf("one.safetensors", "one.name"), files.toSet())
 
             unlocked = false
             val locked = VoiceStore(ctx, AppStorage(File(root, "boot"), { throw AssertionError("touched") }, { false }))
             assertTrue(locked.exists("hindi", "c:one"))
             assertFalse(locked.exists("hindi", "c:two"))
             assertTrue(locked.customMetas().isEmpty())
-            assertEquals(listOf("c:one"), locked.voicesFor("hindi").map { it.id })
+            assertEquals(listOf("c:one" to "Secret one"), locked.voicesFor("hindi").map { it.id to it.name })
 
             unlocked = true
             voices.syncBootVoices(emptyMap())

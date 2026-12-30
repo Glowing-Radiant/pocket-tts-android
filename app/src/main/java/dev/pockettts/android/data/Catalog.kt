@@ -19,6 +19,8 @@ data class BuiltinVoice(
     val kind: Kind = Kind.KYUTAI_STATE,
     /** For [Kind.REPO_STATE] / [Kind.CLIP]: absolute URL of the file. */
     val url: String? = null,
+    /** The speaker's own language (ISO 639-1); null means the language of the model it ships with. */
+    val native: String? = null,
 ) {
     enum class Kind {
         /** Precomputed transformer state from kyutai/pocket-tts-without-voice-cloning (per model). */
@@ -96,13 +98,22 @@ object Catalog {
         BuiltinVoice("peter_yearsley", "Peter Yearsley", "male", "voice-zero/peter_yearsley.wav"),
         BuiltinVoice("stuart_bell", "Stuart Bell", "male", "voice-zero/stuart_bell.wav"),
         BuiltinVoice("caro_davy", "Caro Davy", "female", "voice-zero/caro_davy.wav"),
-        BuiltinVoice("estelle", "Estelle", "female"),
-        BuiltinVoice("giovanni", "Giovanni", "male"),
-        BuiltinVoice("lola", "Lola", "female"),
-        BuiltinVoice("juergen", "Jürgen", "male"),
-        BuiltinVoice("rafael", "Rafael", "male"),
-        BuiltinVoice("daan", "Daan", "male"),
-    )
+        BuiltinVoice("estelle", "Estelle", "female", native = "fr"),
+        BuiltinVoice("giovanni", "Giovanni", "male", native = "it"),
+        BuiltinVoice("lola", "Lola", "female", native = "es"),
+        BuiltinVoice("juergen", "Jürgen", "male", native = "de"),
+        BuiltinVoice("rafael", "Rafael", "male", native = "pt"),
+        BuiltinVoice("daan", "Daan", "male", native = "nl"),
+    ).map { if (it.native == null) it.copy(native = "en") else it }
+
+    /** Of the many English voices: the audiobook readers, whose clips are clean, steady narration. */
+    private val englishPicks = setOf("bill_boerst", "peter_yearsley", "stuart_bell", "caro_davy")
+
+    /** Worth trying first: the model's default voice and voices speaking their own language. */
+    fun isRecommended(spec: BundleSpec, v: BuiltinVoice): Boolean {
+        val language = spec.locale.language
+        return v.key == spec.defaultVoice || ((v.native ?: language) == language && (v.native != "en" || v.key in englishPicks))
+    }
 
     /** Kyutai voices cloned from their public clips, for models without precomputed voices. */
     private fun kyutaiClip(key: String) = kyutaiVoices.first { it.key == key }.let {

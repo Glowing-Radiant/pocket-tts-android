@@ -2,12 +2,18 @@ package dev.pockettts.android.ui
 
 import android.app.Application
 import android.content.Intent
+import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import dev.pockettts.android.PocketApp
 import dev.pockettts.android.audio.PcmPlayer
 import dev.pockettts.android.data.Catalog
+import dev.pockettts.android.data.SpeakText
 import dev.pockettts.core.Audio
 import dev.pockettts.core.AudioOps
 import dev.pockettts.core.PocketTtsEngine
@@ -19,99 +25,155 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
-data class SpeakUi(
-    val text: String = "",
-    val temperature: Float = 0.3f,
-    val lsdSteps: Int = 1,
+/** What the sliders and switches of the Speak tab are set to. */
+data class SpeakSettings(
     val speed: Float = 1f,
     val pitch: Float = 1f,
+    val temperature: Float = 0.3f,
+    val lsdSteps: Int = 1,
     /** -1 = automatic */
     val framesAfterEos: Int = -1,
+    val firstChunkFrames: Int = 2,
     val fixedSeed: Boolean = false,
     val seed: Long = 42,
-    val firstChunkFrames: Int = 2,
-    val busy: Boolean = false,
-    val phase: String = "",
-    val stats: SynthesisStats? = null,
-    val error: String? = null,
-    val hasAudio: Boolean = false,
-    val chunks: List<String> = emptyList(),
-)
+) {
+    fun params() = SynthesisParams(
+        temperature = temperature,
+        lsdSteps = lsdSteps,
+        framesAfterEos = framesAfterEos.takeIf { it >= 0 },
+        seed = if (fixedSeed) seed else null,
+        firstChunkFrames = firstChunkFrames,
+        playbackRate = speed,
+    )
+}
 
-class SpeakViewModel(app: Application) : AndroidViewModel(app) {
+/** Finished speech, kept until the next one so it can be heard again, saved and shared. */
+class SpeakResult(val text: String, val audio: Audio, val stats: SynthesisStats, val chunks: List<String>) {
+    val seconds: Double get() = audio.samples.size.toDouble() / audio.sampleRate
+}
+
+enum class SpeakPhase(val label: String) {
+    IDLE(""), LOADING("Loading the model…"), PREPARING("Preparing the voice…"), SPEAKING("Speaking…"),
+}
+
+data class SpeakUi(
+    val settings: SpeakSettings = SpeakSettings(),
+    val phase: SpeakPhase = SpeakPhase.IDLE,
+    val result: SpeakResult? = null,
+    val error: String? = null,
+) {
+    val busy: Boolean get() = phase != SpeakPhase.IDLE
+}
+
+class SpeakViewModel(app: Application, private val saved: SavedStateHandle) : AndroidViewModel(app) {
     private val pocket = app as PocketApp
     val ui = MutableStateFlow(SpeakUi())
+    /** Compose state, not part of [ui]: a text field fed through a flow lags behind fast typing. */
+    var text by mutableStateOf(saved[TEXT] ?: "")
+        private set
     private var token: PocketTtsEngine.CancelToken? = null
-    private var player: PcmPlayer? = null
-    private var lastAudio: Audio? = null
 
-    fun update(f: (SpeakUi) -> SpeakUi) = ui.update(f)
+    fun write(new: String) {
+        text = new
+        // Survives Android closing the app in the background; that storage only takes so much.
+        saved[TEXT] = new.take(20_000)
+    }
 
-    fun params(s: SpeakUi = ui.value) = SynthesisParams(
-        temperature = s.temperature,
-        lsdSteps = s.lsdSteps,
-        framesAfterEos = s.framesAfterEos.takeIf { it >= 0 },
-        seed = if (s.fixedSeed) s.seed else null,
-        firstChunkFrames = s.firstChunkFrames,
-        playbackRate = s.speed,
-    )
+    fun set(f: (SpeakSettings) -> SpeakSettings) = ui.update { it.copy(settings = f(it.settings)) }
+
+    fun fail(message: String) = ui.update { it.copy(error = message) }
 
     fun speak(bundle: String, voiceId: String) {
-        stop()
-        val s = ui.value
-        val text = s.text.ifBlank { Catalog.sampleText(bundle) }
-        val t = pocket.engines.newJob()
-        token = t
-        ui.update { it.copy(busy = true, phase = "Loading model…", error = null, stats = null) }
-        viewModelScope.launch(Dispatchers.Default) {
+        val s = ui.value.settings
+        val text = this.text.ifBlank { Catalog.sampleText(bundle) }
+        job(SpeakPhase.LOADING) { t ->
+            ui.update { it.copy(result = null) }
+            val chunks = pocket.engines.engine(bundle).planChunks(text, s.params()).map { it.text }
+            show(t, SpeakPhase.PREPARING)
+            pocket.engines.voice(bundle, voiceId)
+            if (t.isCancelled) return@job
+            show(t, SpeakPhase.SPEAKING)
             val out = ArrayList<FloatArray>()
-            var p: PcmPlayer? = null
+            val player = PcmPlayer(RATE)
             try {
-                val eng = pocket.engines.engine(bundle)
-                ui.update { it.copy(phase = "Preparing voice…", chunks = eng.planChunks(text, params(s)).map { c -> c.text }) }
-                pocket.engines.voice(bundle, voiceId)
-                if (t.isCancelled) return@launch
-                ui.update { it.copy(phase = "Speaking…") }
-                p = PcmPlayer().also { player = it }
-                val proc = SpeechRateProcessor(24000).apply { speed = s.speed; pitch = s.pitch }
-                val stats = pocket.engines.synthesize(bundle, voiceId, text, params(s), t) { pcm ->
-                    val o = proc.process(pcm)
-                    out.add(o)
-                    p.write(o)
+                val proc = SpeechRateProcessor(RATE).apply { speed = s.speed; pitch = s.pitch }
+                fun play(pcm: FloatArray) {
+                    out.add(pcm)
+                    // In short pieces, so Stop is heard at once.
+                    var i = 0
+                    while (i < pcm.size && !t.isCancelled) {
+                        val end = minOf(i + RATE / 10, pcm.size)
+                        player.write(pcm.copyOfRange(i, end)); i = end
+                    }
                 }
-                val tail = proc.flush()
-                out.add(tail); p.write(tail)
-                lastAudio = Audio(AudioOps.concat(out), 24000)
-                ui.update { it.copy(stats = stats, hasAudio = true, phase = "Playing…") }
-                p.drain()
-            } catch (e: Throwable) {
-                ui.update { it.copy(error = e.message ?: e.toString()) }
+                val stats = pocket.engines.synthesize(bundle, voiceId, text, s.params(), t) { play(proc.process(it)) }
+                if (t.isCancelled) return@job
+                play(proc.flush())
+                val result = SpeakResult(text, Audio(AudioOps.concat(out), RATE), stats, chunks)
+                if (token === t) ui.update { it.copy(result = result) }
+                player.drain { t.isCancelled }
             } finally {
-                p?.stop()
-                if (token === t) ui.update { it.copy(busy = false, phase = "") }
+                player.stop()
             }
         }
     }
 
-    fun stop() {
-        token?.cancel()
-        player?.stop()
-        player = null
-        ui.update { it.copy(busy = false, phase = "") }
+    /** Plays the last result once more, without generating it again. */
+    fun replay() {
+        val audio = ui.value.result?.audio ?: return
+        job(SpeakPhase.SPEAKING) { t -> PcmPlayer.playBlocking(audio) { t.isCancelled } }
     }
 
-    /** Writes the last result to a WAV in the cache and returns a share intent for it. */
-    fun shareIntent(): Intent? {
-        val a = lastAudio ?: return null
+    fun stop() {
+        token?.cancel()
+        token = null
+        ui.update { it.copy(phase = SpeakPhase.IDLE) }
+    }
+
+    private fun job(first: SpeakPhase, block: (PocketTtsEngine.CancelToken) -> Unit) {
+        stop()
+        val t = pocket.engines.newJob()
+        token = t
+        ui.update { it.copy(phase = first, error = null) }
+        viewModelScope.launch(Dispatchers.Default) {
+            try {
+                block(t)
+            } catch (e: Throwable) {
+                if (token === t && !t.isCancelled) fail("Could not speak: ${e.message ?: e}")
+            } finally {
+                if (token === t) ui.update { it.copy(phase = SpeakPhase.IDLE) }
+            }
+        }
+    }
+
+    private fun show(t: PocketTtsEngine.CancelToken, phase: SpeakPhase) { if (token === t && !t.isCancelled) ui.update { it.copy(phase = phase) } }
+
+    /** Writes [result] as a WAV file to the place the user picked. */
+    suspend fun save(result: SpeakResult, to: Uri) = withContext(Dispatchers.IO) {
+        val f = File.createTempFile("save", ".wav", pocket.cacheDir)
+        try {
+            Wav.write(f, result.audio)
+            (pocket.contentResolver.openOutputStream(to, "wt") ?: error("the file cannot be written")).use { o -> f.inputStream().use { it.copyTo(o) } }
+        } finally {
+            f.delete()
+        }
+    }
+
+    /** Writes [result] to a WAV file in the cache and returns a share intent for it. */
+    suspend fun shareIntent(result: SpeakResult): Intent = withContext(Dispatchers.IO) {
         val dir = File(pocket.cacheDir, "exports").apply { mkdirs() }
-        val f = File(dir, "pocket-tts-${System.currentTimeMillis()}.wav")
-        Wav.write(f, a)
+        // Earlier ones, once the app they were shared with has surely read them.
+        dir.listFiles()?.filter { it.lastModified() < System.currentTimeMillis() - 24 * 3600_000L }?.forEach { it.delete() }
+        val f = File(dir, "${SpeakText.audioName(result.text)}.wav")
+        Wav.write(f, result.audio)
         val uri = FileProvider.getUriForFile(pocket, "${pocket.packageName}.files", f)
-        return Intent(Intent.ACTION_SEND).setType("audio/wav").putExtra(Intent.EXTRA_STREAM, uri)
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        Intent(Intent.ACTION_SEND).setType("audio/wav").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
 
     override fun onCleared() { stop() }
+
+    private companion object { const val TEXT = "text"; const val RATE = 24000 }
 }

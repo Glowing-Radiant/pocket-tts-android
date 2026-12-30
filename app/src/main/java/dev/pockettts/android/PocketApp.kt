@@ -12,6 +12,7 @@ import dev.pockettts.android.data.AppStorage
 import dev.pockettts.android.data.BundleStatus
 import dev.pockettts.android.data.ModelStore
 import dev.pockettts.android.data.Prefs
+import dev.pockettts.android.data.SystemVoices
 import dev.pockettts.android.data.VoiceStore
 import dev.pockettts.android.engine.EngineManager
 import kotlinx.coroutines.CoroutineScope
@@ -42,6 +43,8 @@ class PocketApp : Application() {
         private set
     lateinit var engines: EngineManager
         private set
+    lateinit var systemVoices: SystemVoices
+        private set
     private val unlockHandled = AtomicBoolean()
 
     override fun onCreate() {
@@ -52,6 +55,7 @@ class PocketApp : Application() {
         voices = VoiceStore(this, storage)
         models = ModelStore(storage, scope) { voices }
         engines = EngineManager(models, voices, prefs)
+        systemVoices = SystemVoices(models, voices)
         if (!storage.isUnlocked) {
             Log.i(TAG, "Started before the first unlock")
             ContextCompat.registerReceiver(this, object : BroadcastReceiver() {

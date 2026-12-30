@@ -6,12 +6,13 @@ An unofficial, fully on-device Android port of [Kyutai's Pocket TTS](https://git
   TalkBack, other screen readers, e-book readers and any app using `TextToSpeech` speak with it.
   It streams audio, so speech starts after a couple of 80 ms frames. It honours the speech rate and
   pitch that TalkBack sends, using a pitch-preserving time stretch, and it exposes every voice as an
-  Android `Voice`.
+  Android `Voice` under its own name, such as "Alba, English".
   It also speaks on the lock screen after a reboot, before the first unlock (see below).
 * **A companion app** for playing with the model:
-  * **Speak**: a playground with every generation knob (temperature, LSD steps, EOS padding,
-    seed, first-packet size, speed, pitch). It shows latency and real-time factor, and you can
-    share the result as a WAV.
+  * **Speak**: a playground. Pick a voice, write or paste a text (or take an example in the voice's
+    language) and press Speak. Play the result again, save it or share it as a WAV. Speed and pitch
+    are on the screen; "More settings" has every generation knob (temperature, LSD steps, EOS
+    padding, seed, first-packet size) and the latency of the last run.
   * **Voices**: the 27 Kyutai voices (downloaded on demand) plus your own voices:
     * **Record**: clone from 5 to 15 s of microphone audio. Consent is required.
     * **Import**: clone from any audio file Android can decode.
@@ -21,7 +22,13 @@ An unofficial, fully on-device Android port of [Kyutai's Pocket TTS](https://git
       tape-shifted in pitch and formants, then re-cloned. This makes a new, different speaker.
     * **Blend** (experimental): two voices read the same text, and their speaker embeddings are
       aligned and interpolated.
-    * Star a voice to make it the system default for that language.
+    * **One list**: filter by recommended, downloaded or your own voices, narrow it to a language,
+      sort by recommendation, name, language or date, or search by name, language or gender.
+      Recommended means the default voice, native speakers of the language, and for English the
+      audiobook readers.
+    * Open a voice and choose "Use for English" (or another language) to make it the system default.
+    * **Export and import**: save one voice or all of them as a `.pocketvoice` file, or share a
+      voice. Opening or sharing such a file to Pocket TTS on any phone imports the voices in it.
   * **Models**: download or delete language models. See the table below.
   * **Settings**: extra speed for screen readers, temperature, consistent delivery (seeded by the
     text), threads, decoder precision, and a link to the system TTS settings.
@@ -92,14 +99,22 @@ screen reader needs its voice before that, so the TTS service is `directBootAwar
 splits the app's files:
 
 * **Boot storage** (device-protected, readable as soon as Android starts): models, built-in voices
-  and settings. It also holds the voice print of each model's starred custom voice, so that voice
-  speaks on the first lock screen too.
-* **Private storage** (readable after the first unlock): the recordings, names and notes of custom
-  voices, and the voice prints of the ones that are not starred.
+  and settings. It also holds the voice print and name of each model's starred custom voice, so that
+  voice speaks on the first lock screen too.
+* **Private storage** (readable after the first unlock): the recordings and notes of custom voices,
+  and the names and voice prints of the ones that are not starred.
 
 A custom voice that is not starred becomes available at the first unlock. Until then the engine
 answers with the starred voice. Installs from 0.1 are moved over the first time the app or the TTS
 service runs after the update, which has to happen once while the phone is unlocked.
+
+## Voice files
+
+A `.pocketvoice` file is a zip with `voices.json` (names and origins) and one `<id>/reference.wav` per
+voice: the clip a voice is cloned from, which every model turns into its own voice print. A blended
+voice also carries `<id>/emb_<model>.safetensors`, because its voice print is mixed from two voices and
+cannot be computed from a recording. Voices you already have are skipped on import, and a name that is
+taken gets a number.
 
 ## Performance
 

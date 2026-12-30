@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.UserManager
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
@@ -12,7 +13,7 @@ import java.nio.file.StandardCopyOption
  * storage encrypted until the user first unlocks the phone, yet a screen reader has to speak on
  * that very first lock screen. So everything speech needs lives in the "boot" storage
  * (device-protected, readable as soon as Android starts): models, built-in voices and settings.
- * Recordings and names of custom voices stay in private storage.
+ * Recordings of custom voices stay in private storage.
  *
  * Paths are relative, e.g. `models/hindi`. Installs from before 0.2 have everything in private
  * storage; [copyToBoot] and [dropCopied] move it over without interrupting speech.
@@ -96,20 +97,24 @@ class AppStorage(
     }
 
     /** Writes [src] to the boot file [path] in one step, so a reader never sees half of it. */
-    fun mirrorToBoot(src: File, path: String) {
+    fun mirrorToBoot(src: File, path: String) = src.inputStream().use { writeToBoot(it, path) }
+
+    fun writeToBoot(content: InputStream, path: String) {
         val dst = boot(path)
         val tmp = File(dst.path + ".tmp")
         try {
-            copySynced(src, tmp)
+            writeSynced(content, tmp)
             Files.move(tmp.toPath(), dst.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         } finally {
             tmp.delete()
         }
     }
 
-    private fun copySynced(src: File, dst: File) {
+    private fun copySynced(src: File, dst: File) = src.inputStream().use { writeSynced(it, dst) }
+
+    private fun writeSynced(content: InputStream, dst: File) {
         dst.parentFile?.mkdirs()
-        src.inputStream().use { i -> FileOutputStream(dst).use { o -> i.copyTo(o, 1 shl 20); o.fd.sync() } }
+        FileOutputStream(dst).use { o -> content.copyTo(o, 1 shl 20); o.fd.sync() }
     }
 
     companion object {

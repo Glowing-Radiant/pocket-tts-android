@@ -8,7 +8,6 @@ import android.speech.tts.TextToSpeechService
 import android.speech.tts.Voice
 import android.util.Log
 import dev.pockettts.android.PocketApp
-import dev.pockettts.android.data.BundleSpec
 import dev.pockettts.android.data.Catalog
 import dev.pockettts.core.PocketTtsEngine
 import dev.pockettts.core.SpeechRateProcessor
@@ -80,41 +79,26 @@ class PocketTtsService : TextToSpeechService() {
 
     // ------------------------------------------------------------------ voices
 
-    private fun voiceName(bundle: String, voiceId: String) = "pocket-$bundle-${voiceId.replaceFirst(':', '-')}"
-
-    private fun parseVoiceName(name: String?): Pair<String, String>? {
-        if (name == null || !name.startsWith("pocket-")) return null
-        val rest = name.removePrefix("pocket-")
-        val spec = Catalog.bundles.sortedByDescending { it.id.length }.firstOrNull { rest.startsWith(it.id + "-") } ?: return null
-        val v = rest.removePrefix(spec.id + "-").replaceFirst('-', ':')
-        return spec.id to v
+    override fun onGetVoices(): List<Voice> = app.systemVoices.list().map {
+        Voice(
+            it.name, it.spec.locale, Voice.QUALITY_VERY_HIGH, Voice.LATENCY_NORMAL, false,
+            setOf("pocket-tts", if (it.voiceId.startsWith("c:")) "custom" else "builtin"),
+        )
     }
 
-    private fun toVoice(spec: BundleSpec, voiceId: String) = Voice(
-        voiceName(spec.id, voiceId), spec.locale, Voice.QUALITY_VERY_HIGH, Voice.LATENCY_NORMAL, false,
-        setOf("pocket-tts", if (voiceId.startsWith("c:")) "custom" else "builtin"),
-    )
-
-    override fun onGetVoices(): List<Voice> = app.models.installed().flatMap { spec ->
-        app.voices.voicesFor(spec.id).map { toVoice(spec, it.id) }
-    }
-
-    override fun onIsValidVoiceName(voiceName: String?): Int {
-        val (b, v) = parseVoiceName(voiceName) ?: return TextToSpeech.ERROR
-        return if (app.models.isInstalled(b) && app.voices.exists(b, v)) TextToSpeech.SUCCESS else TextToSpeech.ERROR
-    }
+    override fun onIsValidVoiceName(voiceName: String?): Int =
+        if (app.systemVoices.find(voiceName) != null) TextToSpeech.SUCCESS else TextToSpeech.ERROR
 
     override fun onLoadVoice(voiceName: String?): Int {
-        val (b, v) = parseVoiceName(voiceName) ?: return TextToSpeech.ERROR
-        if (!app.models.isInstalled(b) || !app.voices.exists(b, v)) return TextToSpeech.ERROR
-        warm(b, v)
+        val v = app.systemVoices.find(voiceName) ?: return TextToSpeech.ERROR
+        warm(v.spec.id, v.voiceId)
         return TextToSpeech.SUCCESS
     }
 
     override fun onGetDefaultVoiceNameFor(lang: String?, country: String?, variant: String?): String? {
         val b = bundleFor(lang) ?: return null
         val v = app.engines.resolveVoice(b, null) ?: return null
-        return voiceName(b, v)
+        return app.systemVoices.nameOf(b, v)
     }
 
     private fun warm(bundle: String, voice: String?) {
@@ -132,14 +116,14 @@ class PocketTtsService : TextToSpeechService() {
 
     override fun onSynthesizeText(request: SynthesisRequest, callback: SynthesisCallback) {
         val text = (request.charSequenceText ?: request.text ?: "").toString()
-        val requested = parseVoiceName(request.voiceName)?.takeIf { app.models.isInstalled(it.first) }
-        val bundle = requested?.first ?: bundleFor(request.language) ?: bundleFor(language[0])
+        val requested = app.systemVoices.find(request.voiceName)
+        val bundle = requested?.spec?.id ?: bundleFor(request.language) ?: bundleFor(language[0])
             ?: app.models.installed().firstOrNull()?.id
         if (bundle == null) {
             callback.error(TextToSpeech.ERROR_NOT_INSTALLED_YET)
             return
         }
-        val voice = app.engines.resolveVoice(bundle, requested?.second)
+        val voice = app.engines.resolveVoice(bundle, requested?.voiceId)
         if (voice == null) {
             callback.error(TextToSpeech.ERROR_NOT_INSTALLED_YET)
             return

@@ -49,10 +49,10 @@ class PcmPlayer(private val sampleRate: Int = 24000) {
         written += pcm.size
     }
 
-    /** Blocks until everything written has been played (or [stop] is called). */
-    fun drain() {
+    /** Blocks until everything written has been played, or [stop] is called or [isCancelled]. */
+    fun drain(isCancelled: () -> Boolean = { false }) {
         val deadline = System.currentTimeMillis() + written * 1000 / sampleRate + 2000
-        while (!stopped && track.playbackHeadPosition.toLong() and 0xffffffffL < written && System.currentTimeMillis() < deadline) {
+        while (!stopped && !isCancelled() && track.playbackHeadPosition.toLong() and 0xffffffffL < written && System.currentTimeMillis() < deadline) {
             Thread.sleep(20)
         }
     }
@@ -75,7 +75,7 @@ class PcmPlayer(private val sampleRate: Int = 24000) {
                     val n = minOf(step, audio.samples.size - i)
                     p.write(audio.samples.copyOfRange(i, i + n)); i += n
                 }
-                if (!isCancelled()) p.drain()
+                p.drain(isCancelled)
             } finally {
                 p.stop()
             }

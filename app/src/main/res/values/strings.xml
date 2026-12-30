@@ -1,4 +1,5 @@
 <resources>
     <string name="app_name">Pocket TTS</string>
     <string name="engine_name">Pocket TTS (on-device)</string>
+    <string name="import_voices">Import voices to Pocket TTS</string>
 </resources>

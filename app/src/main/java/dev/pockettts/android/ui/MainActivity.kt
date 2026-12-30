@@ -1,11 +1,15 @@
 package dev.pockettts.android.ui
 
+import android.content.ContentResolver
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.RecordVoiceOver
@@ -21,10 +25,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.core.content.IntentCompat
 import dev.pockettts.android.PocketApp
 
 private enum class Tab(val label: String, val icon: ImageVector) {
@@ -40,7 +47,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val app = application as PocketApp
+        // Only on a fresh start: after a rotation the saved state knows whether it was dealt with.
+        val opened = if (savedInstanceState == null) voiceFileIn(intent) else null
         val start = when {
+            opened != null -> Tab.VOICES
             intent?.action == TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA || app.models.installed().isEmpty() -> Tab.MODELS
             intent?.action == null -> Tab.SETTINGS // opened from the engine's settings gear
             else -> Tab.SPEAK
@@ -48,6 +58,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             PocketTheme {
                 var tab by rememberSaveable { mutableIntStateOf(start.ordinal) }
+                val tabStates = rememberSaveableStateHolder()
+                var importing by rememberSaveable { mutableStateOf(opened) }
                 Scaffold(
                     topBar = { TopAppBar(title = { Text("Pocket TTS · ${Tab.entries[tab].label}") }) },
                     bottomBar = {
@@ -61,16 +73,25 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                 ) { pad ->
-                    Box(Modifier.padding(pad)) {
-                        when (Tab.entries[tab]) {
-                            Tab.SPEAK -> SpeakScreen(app) { tab = Tab.MODELS.ordinal }
-                            Tab.VOICES -> VoicesScreen(app) { tab = Tab.MODELS.ordinal }
+                    Box(Modifier.padding(pad).consumeWindowInsets(pad)) {
+                        // Keeps each tab's filters and scroll position while another tab is open.
+                        tabStates.SaveableStateProvider(tab) { when (Tab.entries[tab]) {
+                            Tab.SPEAK -> SpeakScreen(app, { tab = Tab.MODELS.ordinal }, { tab = Tab.VOICES.ordinal })
+                            Tab.VOICES -> VoicesScreen(app, { tab = Tab.MODELS.ordinal }, { importing = it })
                             Tab.MODELS -> ModelsScreen(app)
                             Tab.SETTINGS -> SettingsScreen(app)
-                        }
+                        } }
                     }
                 }
+                importing?.let { uri -> ImportVoicesDialog(app, uri) { importing = null } }
             }
         }
     }
+
+    /** The file another app asked us to open or shared with us. */
+    private fun voiceFileIn(intent: Intent?): Uri? = when (intent?.action) {
+        Intent.ACTION_VIEW -> intent.data
+        Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+        else -> null
+    }?.takeIf { it.scheme == ContentResolver.SCHEME_CONTENT }
 }
