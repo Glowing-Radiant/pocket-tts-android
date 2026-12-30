@@ -48,7 +48,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val app = application as PocketApp
         // Only on a fresh start: after a rotation the saved state knows whether it was dealt with.
-        val opened = if (savedInstanceState == null) voiceFileIn(intent) else null
+        val opened = if (savedInstanceState == null) fileIn(intent) else null
         val start = when {
             opened != null -> Tab.VOICES
             intent?.action == TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA || app.models.installed().isEmpty() -> Tab.MODELS
@@ -60,6 +60,7 @@ class MainActivity : ComponentActivity() {
                 var tab by rememberSaveable { mutableIntStateOf(start.ordinal) }
                 val tabStates = rememberSaveableStateHolder()
                 var importing by rememberSaveable { mutableStateOf(opened) }
+                var expectModel by rememberSaveable { mutableStateOf(false) }
                 Scaffold(
                     topBar = { TopAppBar(title = { Text("Pocket TTS · ${Tab.entries[tab].label}") }) },
                     bottomBar = {
@@ -77,19 +78,19 @@ class MainActivity : ComponentActivity() {
                         // Keeps each tab's filters and scroll position while another tab is open.
                         tabStates.SaveableStateProvider(tab) { when (Tab.entries[tab]) {
                             Tab.SPEAK -> SpeakScreen(app, { tab = Tab.MODELS.ordinal }, { tab = Tab.VOICES.ordinal })
-                            Tab.VOICES -> VoicesScreen(app, { tab = Tab.MODELS.ordinal }, { importing = it })
-                            Tab.MODELS -> ModelsScreen(app)
+                            Tab.VOICES -> VoicesScreen(app, { tab = Tab.MODELS.ordinal }, { expectModel = false; importing = it })
+                            Tab.MODELS -> ModelsScreen(app) { expectModel = true; importing = it }
                             Tab.SETTINGS -> SettingsScreen(app)
                         } }
                     }
                 }
-                importing?.let { uri -> ImportVoicesDialog(app, uri) { importing = null } }
+                importing?.let { uri -> ImportDialog(app, uri, expectModel) { importing = null } }
             }
         }
     }
 
     /** The file another app asked us to open or shared with us. */
-    private fun voiceFileIn(intent: Intent?): Uri? = when (intent?.action) {
+    private fun fileIn(intent: Intent?): Uri? = when (intent?.action) {
         Intent.ACTION_VIEW -> intent.data
         Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
         else -> null

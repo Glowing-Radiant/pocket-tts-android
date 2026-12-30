@@ -15,6 +15,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicLong
 
 sealed class BundleStatus {
@@ -48,6 +49,12 @@ class ModelStore(
     val updates: StateFlow<Map<String, BundleStatus>> get() = _updates
 
     init {
+        storage.delete(IMPORTING) // left over if the app was stopped while importing
+        Catalog.imported = storage.boot("models").listFiles().orEmpty()
+            .filter { it.name.startsWith(ImportedModel.PREFIX) && File(it, MARKER).exists() }.sortedBy { it.lastModified() }
+            .mapNotNull { ImportedModel.load(it)?.toSpec() }
+        storage.boot(VoiceStore.BUILTIN).listFiles().orEmpty() // the same for voices
+            .filter { it.name.startsWith(ImportedModel.PREFIX) && !File(storage.boot("models"), it.name).exists() }.forEach { it.deleteRecursively() }
         for (spec in Catalog.bundles) finishUpdate(spec)
         _status.value = Catalog.bundles.associate { it.id to statusOnDisk(it.id) }
         _updates = MutableStateFlow(offers())
@@ -180,6 +187,28 @@ class ModelStore(
 
     private fun complete(spec: BundleSpec, dir: File) = File(dir, MARKER).writeText("${System.currentTimeMillis()}\n${spec.version}")
 
+    /** Puts an imported model, unpacked in [dir] of boot storage, in place. */
+    fun add(model: ImportedModel, dir: File) {
+        model.save(dir)
+        val spec = model.toSpec()
+        complete(spec, dir)
+        val to = storage.boot(path(model.id))
+        to.parentFile?.mkdirs()
+        if (!dir.renameTo(to)) throw IOException("Could not store the model.")
+        Catalog.imported += spec
+        set(model.id, BundleStatus.Installed)
+    }
+
+    /** Whether the installed [bundle] is the model in [dir]. Loading a model changes some bytes in it, but not its size. */
+    fun isSame(bundle: String, dir: File): Boolean {
+        fun sizes(d: File) = d.listFiles().orEmpty().filter { it.extension in listOf("onnx", "model", "npy") }.associate { it.name to it.length() }
+        val mine = dir(bundle)
+        return sizes(mine) == sizes(dir) && File(mine, "bundle.json").readBytes().contentEquals(File(dir, "bundle.json").readBytes()) &&
+            tokenizer(mine).contentEquals(tokenizer(dir))
+    }
+
+    private fun tokenizer(dir: File) = File(dir, BundleConfig.load(File(dir, "bundle.json")).tokenizerFile).readBytes()
+
     fun cancel(bundle: String) {
         jobs.remove(bundle)?.cancel()
     }
@@ -189,7 +218,12 @@ class ModelStore(
         storage.delete(updatePath(bundle))
         storage.delete(path(bundle))
         _updates.update { it - bundle }
-        set(bundle, BundleStatus.NotInstalled)
+        if (Catalog.bundle(bundle)?.imported == true) {
+            storage.delete("${VoiceStore.BUILTIN}/$bundle") // came with it, and cannot be downloaded
+            Catalog.imported = Catalog.imported.filter { it.id != bundle }
+            _status.update { it - bundle }
+            voices().refresh()
+        } else set(bundle, BundleStatus.NotInstalled)
     }
 
     private fun remoteSizes(spec: BundleSpec): Map<String, Long> {
@@ -202,6 +236,7 @@ class ModelStore(
 
     companion object {
         private const val TAG = "ModelStore"
+        const val IMPORTING = "importing"
         private const val MARKER = ".complete"
         private const val SOURCE = ".source"
 

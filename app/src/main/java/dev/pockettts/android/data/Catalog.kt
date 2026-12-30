@@ -59,6 +59,10 @@ data class BundleSpec(
     val version: Int = 1,
     /** Further languages of a model that speaks several. */
     val alsoSpeaks: List<Locale> = emptyList(),
+    /** Added by the user from a file (see [ModelImporter]); there is nothing to download. */
+    val imported: Boolean = false,
+    /** A sentence to try the model with, for languages the app has none for. */
+    val sampleText: String? = null,
 ) {
     val languageTag: String get() = locale.toLanguageTag()
     val locales: List<Locale> get() = listOf(locale) + alsoSpeaks
@@ -126,8 +130,9 @@ object Catalog {
     /** Of the many English voices: the audiobook readers, whose clips are clean, steady narration. */
     private val englishPicks = setOf("bill_boerst", "peter_yearsley", "stuart_bell", "caro_davy")
 
-    /** Worth trying first: the model's default voice and voices speaking their own language. */
+    /** Worth trying first: of an imported model, only its default voice; otherwise the model's default voice and voices speaking their own language. */
     fun isRecommended(spec: BundleSpec, v: BuiltinVoice): Boolean {
+        if (spec.imported) return v.key == spec.defaultVoice
         val language = spec.locale.language
         return v.key == spec.defaultVoice || ((v.native ?: language) == language && (v.native != "en" || v.key in englishPicks))
     }
@@ -136,6 +141,9 @@ object Catalog {
     private fun kyutaiClip(key: String) = kyutaiVoices.first { it.key == key }.let {
         it.copy(key = "${it.key}_clip", label = "${it.label} (Kyutai clip)", kind = BuiltinVoice.Kind.CLIP, url = clipUrl(it.origin!!))
     }
+
+    /** For models that bring no voices of their own. */
+    val starterClips: List<BuiltinVoice> get() = listOf("alba", "marius", "jean", "fantine").map { kyutaiClip(it) }
 
     private fun kyutai(id: String, title: String, locale: Locale, layers: Int, mb: Int, note: String, default: String) =
         BundleSpec(
@@ -166,7 +174,13 @@ object Catalog {
     private val POLISH = HfSource("shefowl/pocket-tts-polish-6l", "a8630f2a39055d3e5a91acb7922e31bd0c506cfe")
     private val DUTCH = HfSource("lineofflight/pocket-tts-onnx", "ce39866d523c9267070bfbd6a76f6a9d2ae66be5", "onnx/dutch/")
 
-    val bundles = listOf(
+    /** Models the user added from files; kept up to date by [ModelStore]. */
+    @Volatile var imported: List<BundleSpec> = emptyList()
+        internal set
+
+    val bundles: List<BundleSpec> get() = shipped + imported
+
+    private val shipped = listOf(
         // The first model of a language is its default; see [preferred].
         BundleSpec(
             "english_2026-10_wer_rl", "English (December 2026)", Locale.US, 6, 183,
@@ -291,11 +305,11 @@ object Catalog {
     /**
      * Of [installed] models of one language, the one Android speaks with: the user's [choice], else
      * the first six-layer one listed. Smaller and larger models are only the default on their own,
-     * and so are models that speak [language] besides their main one.
+     * and so are models that speak [language] besides their main one, and imported ones.
      */
     fun preferred(installed: List<BundleSpec>, choice: String?, language: String? = null): BundleSpec? =
         installed.firstOrNull { it.id == choice } ?: installed.minWithOrNull(
-            compareBy<BundleSpec> { language != null && it.locale.language != language }.thenBy { it.layers }.thenBy { bundles.indexOf(it) },
+            compareBy<BundleSpec> { it.imported }.thenBy { language != null && it.locale.language != language }.thenBy { it.layers }.thenBy { bundles.indexOf(it) },
         )
 
     /** A Kyutai voice by key (used for "clone from Kyutai's library"). */
@@ -310,7 +324,7 @@ object Catalog {
         else -> v.url!!
     }
 
-    fun sampleText(bundle: String): String = sampleTextIn(bundle(bundle)?.locale?.language ?: "en")
+    fun sampleText(bundle: String): String = bundle(bundle).let { it?.sampleText ?: sampleTextIn(it?.locale?.language ?: "en") }
 
     fun sampleTextIn(language: String): String = when (language) {
         "de" -> "Hallo! Ich bin Pocket TTS und laufe direkt auf deinem Telefon."
@@ -332,19 +346,21 @@ object Catalog {
     }
 
     /** Phonetically varied text used when deriving a voice from another one. */
-    fun referenceText(bundle: String): String = when {
-        bundle.startsWith("german") -> "Der schnelle braune Fuchs springt über den faulen Hund. Wie geht es dir heute? Ich freue mich, dich zu hören."
-        bundle.startsWith("french") -> "Le vif renard brun saute par-dessus le chien paresseux. Comment allez-vous aujourd'hui ? Je suis ravi de vous entendre."
-        bundle.startsWith("spanish") -> "El veloz zorro marrón salta sobre el perro perezoso. ¿Cómo estás hoy? Me alegra mucho escucharte."
-        bundle.startsWith("italian") -> "La veloce volpe marrone salta sopra il cane pigro. Come stai oggi? Sono felice di sentirti."
-        bundle.startsWith("portuguese") -> "A rápida raposa marrom salta sobre o cão preguiçoso. Como você está hoje? Fico feliz em ouvir você."
-        bundle == "polish" -> "Dzisiaj jest piękna pogoda, a na rynku jest dużo ludzi. Jak się masz? Bardzo się cieszę, że mogę z tobą porozmawiać."
-        bundle.startsWith("dutch") -> "De snelle bruine vos springt over de luie hond. Hoe gaat het vandaag met je? Ik ben blij je te horen."
-        bundle.startsWith("hindi") || bundle == "indic" -> "आज मौसम बहुत सुहावना है और बाज़ार में काफ़ी भीड़ है आप कैसे हैं मुझे आपसे बात करके बहुत खुशी हुई"
-        bundle.startsWith("tamil") -> "இன்று வானிலை மிகவும் இனிமையாக இருக்கிறது. நீங்கள் எப்படி இருக்கிறீர்கள்? உங்களுடன் பேசுவதில் மகிழ்ச்சி."
-        bundle.startsWith("telugu") -> "ఈ రోజు వాతావరణం చాలా బాగుంది. మీరు ఎలా ఉన్నారు? మీతో మాట్లాడటం చాలా సంతోషంగా ఉంది."
-        bundle.startsWith("basque") -> "Gaur eguraldi ederra dago eta merkatuan jende asko dago. Zer moduz zaude? Pozten naiz zurekin hitz egiteaz."
-        bundle.startsWith("indonesian") -> "Hari ini cuacanya sangat cerah dan pasar sangat ramai. Apa kabar? Saya senang sekali bisa berbicara dengan Anda."
+    fun referenceText(bundle: String): String = bundle(bundle).let { it?.sampleText ?: referenceTextIn(it?.locale?.language ?: "en") }
+
+    private fun referenceTextIn(language: String): String = when (language) {
+        "de" -> "Der schnelle braune Fuchs springt über den faulen Hund. Wie geht es dir heute? Ich freue mich, dich zu hören."
+        "fr" -> "Le vif renard brun saute par-dessus le chien paresseux. Comment allez-vous aujourd'hui ? Je suis ravi de vous entendre."
+        "es" -> "El veloz zorro marrón salta sobre el perro perezoso. ¿Cómo estás hoy? Me alegra mucho escucharte."
+        "it" -> "La veloce volpe marrone salta sopra il cane pigro. Come stai oggi? Sono felice di sentirti."
+        "pt" -> "A rápida raposa marrom salta sobre o cão preguiçoso. Como você está hoje? Fico feliz em ouvir você."
+        "pl" -> "Dzisiaj jest piękna pogoda, a na rynku jest dużo ludzi. Jak się masz? Bardzo się cieszę, że mogę z tobą porozmawiać."
+        "nl" -> "De snelle bruine vos springt over de luie hond. Hoe gaat het vandaag met je? Ik ben blij je te horen."
+        "hi" -> "आज मौसम बहुत सुहावना है और बाज़ार में काफ़ी भीड़ है आप कैसे हैं मुझे आपसे बात करके बहुत खुशी हुई"
+        "ta" -> "இன்று வானிலை மிகவும் இனிமையாக இருக்கிறது. நீங்கள் எப்படி இருக்கிறீர்கள்? உங்களுடன் பேசுவதில் மகிழ்ச்சி."
+        "te" -> "ఈ రోజు వాతావరణం చాలా బాగుంది. మీరు ఎలా ఉన్నారు? మీతో మాట్లాడటం చాలా సంతోషంగా ఉంది."
+        "eu" -> "Gaur eguraldi ederra dago eta merkatuan jende asko dago. Zer moduz zaude? Pozten naiz zurekin hitz egiteaz."
+        "id", "in" -> "Hari ini cuacanya sangat cerah dan pasar sangat ramai. Apa kabar? Saya senang sekali bisa berbicara dengan Anda."
         else -> "The quick brown fox jumps over the lazy dog. How are you doing today? I'm really glad to hear from you, it has been a while."
     }
 }

@@ -171,6 +171,8 @@ fun VoiceSheet(
         SheetItem(Icons.Default.Share, "Share voice", onClick = onShare)
         SheetItem(Icons.Default.AudioFile, "Share reference clip", onClick = onShareClip)
         SheetItem(Icons.Default.Delete, "Delete", color = MaterialTheme.colorScheme.error, onClick = onDelete)
+    } else if (r.models.single().let { it.imported && it.voice(r.voiceId.removePrefix("b:"))?.url == null }) {
+        SheetText("This voice came with an imported model, and is deleted together with it.")
     } else {
         SheetItem(Icons.Default.Delete, "Remove from this phone", "You can download it again", onClick = onDelete)
     }

@@ -31,7 +31,7 @@
                 <action android:name="android.speech.tts.engine.INSTALL_TTS_DATA" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
-            <!-- Opening or sharing a .pocketvoice file. Android has no type for it, so file managers
+            <!-- Opening or sharing a .pocketvoice or model file. Android has no type for it, so file managers
                  and chat apps hand it over as a generic binary; the app checks what is inside. -->
             <intent-filter android:label="@string/import_voices">
                 <action android:name="android.intent.action.VIEW" />

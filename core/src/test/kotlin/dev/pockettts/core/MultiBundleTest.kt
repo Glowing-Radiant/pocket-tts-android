@@ -25,6 +25,7 @@ class MultiBundleTest {
         Case("basque", "Maider.safetensors", "Kaixo. Gaur eguraldi ona dago eta kalera aterako naiz."),
         Case("indonesian", "../english_2026-04/casual.wav", "Selamat pagi. Ini model sintesis suara bahasa Indonesia."),
         Case("polish", "clips/reference.wav", "Dzień dobry, masz trzy nowe wiadomości. Spotkanie zaczyna się o dziesiątej."),
+        Case("czech", "voices/alba.bin", "Dobrý den, máte tři nové zprávy. Schůzka začíná v deset hodin."),
         Case("german", "voices/juergen.safetensors", "Guten Morgen! Es ist 7 Uhr 45, und du hast drei neue Nachrichten."),
         Case("german_24l", "voices/juergen.safetensors", "Guten Morgen! Es ist 7 Uhr 45, und du hast drei neue Nachrichten."),
         Case("french", "voices/estelle.safetensors", "Bonjour ! Vous avez trois nouveaux messages « importants » : lisez-les."),
@@ -49,7 +50,7 @@ class MultiBundleTest {
             c.overrides?.let { File(dir, BundleConfig.OVERRIDES_FILE).writeText(it) }
             PocketTtsEngine(dir).use { eng ->
                 val vf = File(dir, c.voice)
-                val prompt = if (vf.name.endsWith(".safetensors")) VoicePrompt.State.load(vf) else eng.encodeVoice(Wav.read(vf))
+                val prompt = if (vf.name.endsWith(".wav")) eng.encodeVoice(Wav.read(vf)) else VoicePrompt.load(vf)
                 eng.conditionVoice(prompt).use { v ->
                     val (audio, stats) = eng.synthesizeToAudio(c.text, v, SynthesisParams(seed = c.text.hashCode().toLong()))
                     println("BUNDLE ${c.dir}: kv=${eng.kvCacheLength} load=${eng.loadMs}ms ${"%.2f".format(stats.audioSeconds)}s audio, ${stats.frames} frames, ${"%.2f".format(stats.speedFactor)}x, chunks=${eng.planChunks(c.text).map { it.text }}")

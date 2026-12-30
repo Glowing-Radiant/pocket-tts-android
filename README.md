@@ -74,6 +74,30 @@ Not included:
   including Bengali, Marathi and Gujarati, but its licence is research-only.
 * Greek and some other exports ship without a voice encoder or voices.
 
+You can import other converted models yourself, see below.
+
+## Importing a model
+
+**Models → Import a model from a file** adds a model the app does not list. The file is a zip of one
+ONNX export of a Pocket TTS checkpoint, at the top of the zip or in a folder:
+
+* `bundle.json`, and the tokenizer and `bos_before_voice.npy` it names
+* `text_conditioner`, `flow_lm_main`, `flow_lm_flow` and `mimi_decoder`, each as `.onnx`,
+  `_int8.onnx` or `_int4.onnx`
+* `mimi_encoder` (optional), needed for cloning and for your own voices
+* `voices/` (optional): recordings, Kyutai `.safetensors` states, or the `.bin` embeddings of
+  btxev3's exports. Without it the model starts with clips from Kyutai's library.
+* `pocketmodel.json` (optional) fills in the import form:
+  `{"name": "My Czech", "languages": ["cs"], "credit": "...", "sampleText": "..."}`
+
+For example, zip one of the folders of
+[btxev3/pocket-tts-onnx](https://huggingface.co/btxev3/pocket-tts-onnx). PyTorch checkpoints
+(`model.safetensors`) have to be converted first.
+
+The app takes only the files it knows, checks that they are complete, and lets the model speak
+silently before adding it. An imported model becomes the one Android uses for its language only if
+no other installed model speaks it. You can change that in the Models tab.
+
 ## How it works
 
 ```
@@ -150,8 +174,13 @@ What changed:
   dry, up to 16 frames when it is comfortably ahead.
 
 The rest of each step is mostly per-op overhead, from about 1,500 small, dynamically shaped
-ops. A smaller model does not help: the 18M export is just as slow per frame. Going further
-would need a leaner re-export of the graph from PyTorch.
+ops. Newer exports have less of it. On the same phone, the three English models compare like this:
+
+| | Time to first audio | Generation speed |
+|---|---|---|
+| April 2026 (the one measured above) | 211 to 247 ms | about 1.8× real time |
+| December 2026 (default) | 147 to 191 ms | about 2.5× real time |
+| Small | 63 to 78 ms | over 5× real time |
 
 ## Verification
 

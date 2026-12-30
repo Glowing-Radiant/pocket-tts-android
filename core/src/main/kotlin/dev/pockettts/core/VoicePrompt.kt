@@ -1,6 +1,7 @@
 package dev.pockettts.core
 
 import java.io.File
+import java.nio.ByteBuffer
 import kotlin.math.max
 import kotlin.math.min
 
@@ -57,6 +58,25 @@ sealed class VoicePrompt {
                 val w = weightOfB.coerceIn(0f, 1f)
                 return Embedding(n, a.dim, FloatArray(n * a.dim) { ra.data[it] * (1 - w) + rb.data[it] * w })
             }
+        }
+    }
+
+    companion object {
+        /** Reads a voice file of any kind: a speaker embedding, or a transformer state. */
+        fun load(file: File): VoicePrompt {
+            if (file.extension.equals("bin", ignoreCase = true)) return readBin(file)
+            val t = Safetensors.read(file)
+            return if (Embedding.KEY in t) Embedding.load(file) else State(t)
+        }
+
+        /** The embedding format of some ONNX exports, all big-endian: int32 dim, int32 number of values, float32 values. */
+        private fun readBin(file: File): Embedding {
+            val b = ByteBuffer.wrap(file.readBytes()) // big-endian unless told otherwise
+            require(b.remaining() >= 8) { "$file is not a voice" }
+            val dim = b.getInt()
+            val n = b.getInt()
+            require(dim in 1..8192 && n > 0 && n % dim == 0 && b.remaining().toLong() == n * 4L) { "$file is not a voice" }
+            return Embedding(n / dim, dim, FloatArray(n).also { b.asFloatBuffer().get(it) })
         }
     }
 

@@ -164,6 +164,9 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
         loadMs = (System.nanoTime() - t0) / 1_000_000
     }
 
+    /** Number of transformer layers, or 6 (the usual) if the export does not say. */
+    val layerCount: Int get() = lmState.mapNotNull { Regex("layers\\.(\\d+)").find(it.module)?.value }.distinct().size.takeIf { it > 0 } ?: 6
+
     val hasVoiceCloning: Boolean get() = File(bundleDir, "mimi_encoder.onnx").exists() || File(bundleDir, "mimi_encoder_int8.onnx").exists()
 
     /**

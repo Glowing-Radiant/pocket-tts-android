@@ -349,9 +349,9 @@ class VoiceStore(private val context: Context, private val storage: AppStorage) 
         return Audio(AudioOps.normalize(pcm, 0.9f), 24000)
     }
 
-    private companion object {
+    companion object {
         const val BUILTIN = "voices/builtin"
-        const val CUSTOM = "voices/custom"
-        const val BOOT_CUSTOM = "voices/boot-custom"
+        private const val CUSTOM = "voices/custom"
+        private const val BOOT_CUSTOM = "voices/boot-custom"
     }
 }

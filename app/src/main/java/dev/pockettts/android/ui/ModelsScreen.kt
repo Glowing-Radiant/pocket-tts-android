@@ -1,5 +1,8 @@
 package dev.pockettts.android.ui
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -49,10 +52,11 @@ private fun Progress(st: BundleStatus.Downloading, onPause: () -> Unit) {
 }
 
 @Composable
-fun ModelsScreen(app: PocketApp) {
+fun ModelsScreen(app: PocketApp, openModelFile: (Uri) -> Unit) {
     val status by app.models.status.collectAsState()
     val updates by app.models.updates.collectAsState()
     val prefsRev by app.prefs.changes.collectAsState()
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(openModelFile) }
     var confirmDelete by remember { mutableStateOf<BundleSpec?>(null) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -61,8 +65,12 @@ fun ModelsScreen(app: PocketApp) {
                 "languages; community models built on Pocket TTS add Polish, six Indian languages, Basque and Indonesian.",
             style = MaterialTheme.typography.bodyMedium,
         )
-        Catalog.bundles.groupBy { if (it.alsoSpeaks.isEmpty()) it.locale.language else it.id }.forEach { (_, specs) ->
-            SectionTitle(specs.first().let { s -> if (s.alsoSpeaks.isEmpty()) s.locale.getDisplayLanguage(s.locale).replaceFirstChar { it.uppercase() } else s.title })
+        // Zips come under several types, and some file managers do not know theirs.
+        OutlinedButton(onClick = { pickFile.launch(arrayOf("*/*")) }) { Text("Import a model from a file") }
+        val (imported, listed) = Catalog.bundles.partition { it.imported }
+        (listOf("imported" to imported).filter { imported.isNotEmpty() } +
+            listed.groupBy { if (it.alsoSpeaks.isEmpty()) it.locale.language else it.id }.toList()).forEach { (_, specs) ->
+            SectionTitle(specs.first().let { s -> if (s.imported) "Imported models" else if (s.alsoSpeaks.isEmpty()) s.locale.getDisplayLanguage(s.locale).replaceFirstChar { it.uppercase() } else s.title })
             specs.forEach { spec ->
                 val st = status[spec.id] ?: BundleStatus.NotInstalled
                 SectionCard {
@@ -70,7 +78,7 @@ fun ModelsScreen(app: PocketApp) {
                         Column(Modifier.weight(1f)) {
                             Text(spec.title, style = MaterialTheme.typography.titleMedium)
                             Text("${spec.note} ${spec.layers} layers · ~${spec.approxMb} MB", style = MaterialTheme.typography.bodySmall)
-                            Text(spec.credit, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (spec.credit.isNotBlank()) Text(spec.credit, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     // Which model Android uses, for each language that more than one installed model speaks.
@@ -120,7 +128,8 @@ fun ModelsScreen(app: PocketApp) {
         AlertDialog(
             onDismissRequest = { confirmDelete = null },
             title = { Text("Delete ${spec.title}?") },
-            text = { Text("Frees ${formatMb(app.models.sizeOnDisk(spec.id))}. Your custom voices are kept.") },
+            text = { Text("Frees ${formatMb(app.models.sizeOnDisk(spec.id))}. Your custom voices are kept." +
+                if (spec.imported) " Voices that came with this model are deleted too. To get it back, you need the file you imported." else "") },
             confirmButton = {
                 TextButton(onClick = {
                     app.engines.release(spec.id)
