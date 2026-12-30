@@ -44,6 +44,7 @@ Nothing leaves the phone. Downloading models and built-in voices is the only net
 | English, April 2026 | Kyutai `english_2026-04` (ONNX by KevinAHM) | 27 Kyutai voices | yes |
 | German, French, Spanish, Italian, Portuguese | Kyutai, 6-layer (ONNX by btxev3) and 24-layer (ONNX by stephvax) | 27 Kyutai voices | yes |
 | Dutch | Kyutai (ONNX by lineofflight) | 27 Kyutai voices | no (no encoder in the export) |
+| Polish | [shefowl](https://huggingface.co/shefowl/pocket-tts-polish-6l), CC BY 4.0 (ONNX by btxev3) | Lektorka, Kyutai clips | yes |
 | Hindi | [Saryps Labs](https://huggingface.co/saryps-labs/pocket-tts-hindi), CC BY 4.0 | Kyutai clips, cloned on the phone | yes |
 | Tamil | [Prasad Vittaldev](https://huggingface.co/prasadvittaldev/pocket-tts-tamil-onnx-int4), CC BY 4.0, int4 | Geetha | yes |
 | Telugu | [Prasad Vittaldev](https://huggingface.co/prasadvittaldev/pocket-tts-telugu-female-syspin), MIT, int4 | Syspin (one fixed voice) | no effect |
@@ -57,6 +58,10 @@ The community models come from three different exporters. The engine handles all
   inputs (zero-filled, as PocketTTS.cpp does).
 * **Graph formats:** float16 KV caches, int4 (`MatMulNBits`) transformers, and external
   `.onnx.data` weights.
+* **Numbers:** most models apart from the English and Indian multilingual ones were trained on
+  spelled-out text and cannot read digits. For those, numbers, times, `%` and currency signs are
+  written as words first, using Android's own number spelling (`NumberText`). Telugu and Basque,
+  which Android has no number words for, are read digit by digit.
 * **Tokenizers:** SentencePiece unigram, and also BPE with the `nmt_nfkc` normalizer. The
   normalizer is implemented with its precompiled double-array char map, so token ids match
   `sentencepiece` exactly.

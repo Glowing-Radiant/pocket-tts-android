@@ -163,6 +163,7 @@ object Catalog {
     private val TELUGU = HfSource("prasadvittaldev/pocket-tts-telugu-female-syspin", "563ea1739d29a8c203c4be9d8aa23b7e9113fec2", "onnx/")
     private val BASQUE = HfSource("itzune/pocket-tts-basque-onnx", "96344d1108004e22864036a6adb6e6f5b90d484c")
     private val INDONESIAN = HfSource("anak10thn/pocket-tts-indonesian", "382fe85ca848546efb04bf1b7fdba78c6396e2ce", "onnx/")
+    private val POLISH = HfSource("shefowl/pocket-tts-polish-6l", "a8630f2a39055d3e5a91acb7922e31bd0c506cfe")
     private val DUTCH = HfSource("lineofflight/pocket-tts-onnx", "ce39866d523c9267070bfbd6a76f6a9d2ae66be5", "onnx/dutch/")
 
     val bundles = listOf(
@@ -202,6 +203,17 @@ object Catalog {
             listOf("bundle.json", "tokenizer.model", "bos_before_voice.npy", "flow_lm_main_int8.onnx", "flow_lm_flow.onnx", "mimi_decoder.onnx", "text_conditioner.onnx"),
             "Kyutai Pocket TTS Dutch (weights CC BY 4.0); ONNX export by lineofflight.",
             kyutaiVoices, "daan", kyutaiVoices = "dutch",
+        ),
+        BundleSpec(
+            "polish", "Polski", Locale("pl", "PL"), 6, 146,
+            "Community model by shefowl. Slow, clear voices work best with it.",
+            BTXEV3.copy(dir = "polish-shefowl/"), INT8_FILES,
+            "Pocket TTS Polish by shefowl (CC BY 4.0), based on Kyutai Pocket TTS; ONNX export by btxev3. Lektorka: CML-TTS (CC BY 4.0).",
+            listOf(
+                BuiltinVoice("lektorka", "Lektorka", "female", kind = BuiltinVoice.Kind.CLIP, url = POLISH.url("reference.wav")),
+                kyutaiClip("alba"), kyutaiClip("marius"), kyutaiClip("jean"), kyutaiClip("fantine"),
+            ),
+            "lektorka",
         ),
         BundleSpec(
             "hindi", "हिन्दी (Hindi)", Locale("hi", "IN"), 6, 240,
@@ -306,6 +318,7 @@ object Catalog {
         "es" -> "¡Hola! Soy Pocket TTS y funciono directamente en tu teléfono."
         "it" -> "Ciao! Sono Pocket TTS e funziono direttamente sul tuo telefono."
         "pt" -> "Olá! Eu sou o Pocket TTS e funciono diretamente no seu telefone."
+        "pl" -> "Cześć! Jestem Pocket TTS i działam w całości na twoim telefonie."
         "nl" -> "Hallo! Ik ben Pocket TTS en ik draai helemaal op je telefoon."
         "hi" -> "नमस्ते मैं पॉकेट टीटीएस हूँ और मैं पूरी तरह आपके फ़ोन पर चलता हूँ"
         "mr" -> "नमस्कार. मी पॉकेट टीटीएस आहे आणि मी पूर्णपणे तुमच्या फोनवर चालतो."
@@ -325,6 +338,7 @@ object Catalog {
         bundle.startsWith("spanish") -> "El veloz zorro marrón salta sobre el perro perezoso. ¿Cómo estás hoy? Me alegra mucho escucharte."
         bundle.startsWith("italian") -> "La veloce volpe marrone salta sopra il cane pigro. Come stai oggi? Sono felice di sentirti."
         bundle.startsWith("portuguese") -> "A rápida raposa marrom salta sobre o cão preguiçoso. Como você está hoje? Fico feliz em ouvir você."
+        bundle == "polish" -> "Dzisiaj jest piękna pogoda, a na rynku jest dużo ludzi. Jak się masz? Bardzo się cieszę, że mogę z tobą porozmawiać."
         bundle.startsWith("dutch") -> "De snelle bruine vos springt over de luie hond. Hoe gaat het vandaag met je? Ik ben blij je te horen."
         bundle.startsWith("hindi") || bundle == "indic" -> "आज मौसम बहुत सुहावना है और बाज़ार में काफ़ी भीड़ है आप कैसे हैं मुझे आपसे बात करके बहुत खुशी हुई"
         bundle.startsWith("tamil") -> "இன்று வானிலை மிகவும் இனிமையாக இருக்கிறது. நீங்கள் எப்படி இருக்கிறீர்கள்? உங்களுடன் பேசுவதில் மகிழ்ச்சி."

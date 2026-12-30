@@ -56,6 +56,7 @@ class EngineManager(
                 decoderPrecision = if (prefs.int8Decoder) EngineOptions.Precision.INT8 else EngineOptions.Precision.FP32,
                 // Measured on a Snapdragon 7s Gen 3: XNNPACK cuts decoder time ~20%.
                 decoderXnnpack = true,
+                numbers = Catalog.bundle(bundle)?.let { NumberWords.of(it.locale) },
             )
             val e = PocketTtsEngine(models.dir(bundle), opts)
             Log.i(TAG, "Loaded $bundle in ${e.loadMs} ms")

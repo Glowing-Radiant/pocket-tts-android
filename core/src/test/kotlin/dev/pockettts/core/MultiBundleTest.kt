@@ -24,6 +24,7 @@ class MultiBundleTest {
         Case("telugu", "voice_prompt.wav", "నమస్కారం. ఈ రోజు వాతావరణం చాలా బాగుంది."),
         Case("basque", "Maider.safetensors", "Kaixo. Gaur eguraldi ona dago eta kalera aterako naiz."),
         Case("indonesian", "../english_2026-04/casual.wav", "Selamat pagi. Ini model sintesis suara bahasa Indonesia."),
+        Case("polish", "clips/reference.wav", "Dzień dobry, masz trzy nowe wiadomości. Spotkanie zaczyna się o dziesiątej."),
         Case("german", "voices/juergen.safetensors", "Guten Morgen! Es ist 7 Uhr 45, und du hast drei neue Nachrichten."),
         Case("german_24l", "voices/juergen.safetensors", "Guten Morgen! Es ist 7 Uhr 45, und du hast drei neue Nachrichten."),
         Case("french", "voices/estelle.safetensors", "Bonjour ! Vous avez trois nouveaux messages « importants » : lisez-les."),

@@ -90,6 +90,8 @@ class EngineOptions(
     val allowSpinning: Boolean = false,
     /** Run the decoder's convolutions with the XNNPACK execution provider (ARM-optimised). */
     val decoderXnnpack: Boolean = false,
+    /** Writes numbers as words. Used only if the model cannot read digits. */
+    val numbers: NumberText? = null,
 ) {
     enum class Precision { INT8, FP32 }
 }
@@ -486,10 +488,15 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
         class Failed(val e: Throwable) : Item()
     }
 
+    /** Whether digits were in the training data. Most models apart from the English ones learned numbers as words. */
+    val readsDigits: Boolean by lazy { ('0'..'9').all { tokenizer.knows(it) } }
+    private val knownSigns by lazy { "%&@+€$₹".filter { tokenizer.knows(it) } }
+
     /** Text chunks as they will be generated (after normalisation and splitting). */
     fun planChunks(text: String, params: SynthesisParams = SynthesisParams()): List<TextProcessor.Prepared> {
         val maxTokens = params.maxTokensPerChunk ?: config.maxTokenPerChunk
         var t = text
+        if (!readsDigits) options.numbers?.let { n -> t = n.apply(t) { it in knownSigns } }
         for ((from, to) in replacements) t = t.replace(from, to)
         return TextProcessor.splitIntoChunks(t, maxTokens) { tokenizer.encode(it).size }
             .mapNotNull { prepare(it) }

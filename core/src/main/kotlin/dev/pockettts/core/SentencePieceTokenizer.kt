@@ -68,6 +68,9 @@ class SentencePieceTokenizer private constructor(
         return if (modelType == MODEL_BPE) encodeBpe(cps) else encodeUnigram(cps)
     }
 
+    /** Whether [c] was in the training data, rather than being passed on as unknown or as raw bytes. */
+    fun knows(c: Char): Boolean = encode("a${c}a").none { it == unkId || it in byteIds }
+
     private fun emitUnknown(cp: Int, out: MutableList<Int>) {
         if (byteFallback) {
             for (b in String(Character.toChars(cp)).toByteArray(Charsets.UTF_8)) {

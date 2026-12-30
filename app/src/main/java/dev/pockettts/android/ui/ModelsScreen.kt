@@ -58,7 +58,7 @@ fun ModelsScreen(app: PocketApp) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
             "Models are downloaded once from Hugging Face and then run offline. Kyutai's models cover English and six European " +
-                "languages; community models built on Pocket TTS add six Indian languages, Basque and Indonesian.",
+                "languages; community models built on Pocket TTS add Polish, six Indian languages, Basque and Indonesian.",
             style = MaterialTheme.typography.bodyMedium,
         )
         Catalog.bundles.groupBy { if (it.alsoSpeaks.isEmpty()) it.locale.language else it.id }.forEach { (_, specs) ->
