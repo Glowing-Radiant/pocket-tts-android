@@ -101,6 +101,12 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK" "$APK.sha256" pocket-tts-android.apk --clobber
           else
-            gh release create "$TAG" "$APK" "$APK.sha256" pocket-tts-android.apk \
-              --title "$TAG" --generate-notes
+            NOTES=".github/release-notes/$TAG.md"
+            if [ -f "$NOTES" ]; then
+              gh release create "$TAG" "$APK" "$APK.sha256" pocket-tts-android.apk \
+                --title "Pocket TTS for Android ${TAG#v}" --notes-file "$NOTES"
+            else
+              gh release create "$TAG" "$APK" "$APK.sha256" pocket-tts-android.apk \
+                --title "$TAG" --generate-notes
+            fi
           fi

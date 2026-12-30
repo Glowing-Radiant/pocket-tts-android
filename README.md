@@ -208,7 +208,7 @@ Releases are built and signed by GitHub Actions from the tagged source.
 
 Then enable it in *Settings → Accessibility → Text-to-speech output*, and download a language model
 from the app's **Models** tab before the first use. arm64-v8a and x86_64 are included; the APK is
-about 44 MB and models are downloaded on demand.
+about 83 MB and models are downloaded on demand.
 
 ## Build
 
