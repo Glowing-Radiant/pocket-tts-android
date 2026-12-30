@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.UserManager
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -94,6 +95,25 @@ class AppStorage(
             copy.length() == f.length()
         }
         same && src.deleteRecursively()
+    }
+
+    /**
+     * Puts the complete boot folder [from] in the place of every copy of [path]. Whatever moment the
+     * app is stopped at, calling it again with the same arguments finishes the job.
+     */
+    fun replace(path: String, from: String) = synchronized(lock) {
+        val dst = boot(path)
+        val old = boot("$from.old")
+        if (!boot(from).exists()) throw IOException("$from is gone")
+        old.deleteRecursively()
+        if (dst.exists() && !dst.renameTo(old)) throw IOException("Could not replace $path")
+        dst.parentFile?.mkdirs()
+        if (!boot(from).renameTo(dst)) {
+            old.renameTo(dst)
+            throw IOException("Could not replace $path")
+        }
+        old.deleteRecursively()
+        if (isUnlocked) private(path).deleteRecursively()
     }
 
     /** Writes [src] to the boot file [path] in one step, so a reader never sees half of it. */

@@ -15,8 +15,8 @@ class CheckVoiceDataActivity : Activity() {
         val models = (application as PocketApp).models
         val available = ArrayList<String>()
         val unavailable = ArrayList<String>()
-        for (spec in Catalog.bundles) {
-            val tag = runCatching { "${spec.locale.isO3Language}-${spec.locale.isO3Country}" }.getOrNull() ?: continue
+        for (spec in Catalog.bundles) for (locale in spec.locales) {
+            val tag = runCatching { "${locale.isO3Language}-${locale.isO3Country}" }.getOrNull() ?: continue
             if (models.isInstalled(spec.id)) { if (tag !in available) available.add(tag) }
             else if (tag !in unavailable) unavailable.add(tag)
         }
@@ -34,8 +34,8 @@ class GetSampleTextActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val lang = intent?.getStringExtra("language")
-        val spec = Catalog.bundles.firstOrNull { runCatching { it.locale.isO3Language }.getOrNull() == lang }
-        val text = Catalog.sampleText(spec?.id ?: "english")
+        val locale = Catalog.bundles.flatMap { it.locales }.firstOrNull { runCatching { it.isO3Language }.getOrNull() == lang }
+        val text = Catalog.sampleTextIn(locale?.language ?: "en")
         setResult(TextToSpeech.LANG_AVAILABLE, Intent().putExtra(TextToSpeech.Engine.EXTRA_SAMPLE_TEXT, text))
         finish()
     }

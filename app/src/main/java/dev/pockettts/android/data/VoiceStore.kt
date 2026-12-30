@@ -130,10 +130,16 @@ class VoiceStore(private val context: Context, private val storage: AppStorage) 
 
     private fun customDir(id: String) = storage.private("$CUSTOM/$id")
     fun referenceFile(id: String) = File(customDir(id), "reference.wav")
-    private fun embeddingFile(id: String, bundle: String) = File(customDir(id), "emb_$bundle.safetensors")
-    private fun bootEmbeddingPath(id: String, bundle: String) = "$BOOT_CUSTOM/$bundle/$id.safetensors"
+    /** A voice print only fits the version of the model that made it. */
+    private fun printKey(bundle: String): String {
+        val installed = storage.locate("models/$bundle").exists()
+        val version = if (installed) ModelStore.installedVersion(storage, bundle) else Catalog.bundle(bundle)?.version ?: 1
+        return if (version > 1) "$bundle-v$version" else bundle
+    }
+    private fun embeddingFile(id: String, bundle: String) = File(customDir(id), "emb_${printKey(bundle)}.safetensors")
+    private fun bootEmbeddingPath(id: String, bundle: String) = "$BOOT_CUSTOM/${printKey(bundle)}/$id.safetensors"
     /** Apps ask for a voice by its name, before the first unlock too. */
-    private fun bootNamePath(id: String, bundle: String) = "$BOOT_CUSTOM/$bundle/$id.name"
+    private fun bootNamePath(id: String, bundle: String) = "$BOOT_CUSTOM/${printKey(bundle)}/$id.name"
 
     /**
      * Makes boot storage hold the embeddings and names of exactly the custom voices in [defaults] (model id
@@ -287,7 +293,7 @@ class VoiceStore(private val context: Context, private val storage: AppStorage) 
         if (!spec.canClone) return builtins
         if (!storage.isUnlocked) {
             // Only the voices that can speak now are known.
-            return builtins + storage.boot("$BOOT_CUSTOM/$bundle").listFiles().orEmpty()
+            return builtins + storage.boot("$BOOT_CUSTOM/${printKey(bundle)}").listFiles().orEmpty()
                 .filter { it.name.endsWith(".safetensors") }
                 .map { f ->
                     val id = f.name.removeSuffix(".safetensors")

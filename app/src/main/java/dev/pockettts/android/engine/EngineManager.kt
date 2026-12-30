@@ -84,6 +84,8 @@ class EngineManager(
         val l = load(bundle)
         synchronized(lock) { l.voices[voiceId] }?.let { return it }
         synchronized(bundleLock(bundle)) {
+            // Unloaded, and perhaps replaced by a newer version, while waiting.
+            if (loadedOrNull(bundle) !== l) return voice(bundle, voiceId)
             synchronized(lock) { l.voices[voiceId] }?.let { return it }
             val eng = l.engine
             val prompt: VoicePrompt = when {
@@ -119,9 +121,10 @@ class EngineManager(
     /** The default voice the user set for [bundle]; for a newly added model, the one of another model of its language. */
     fun chosenVoice(bundle: String): String? {
         prefs.defaultVoice(bundle)?.let { return it }
-        val language = Catalog.bundle(bundle)?.locale?.language ?: return null
-        val others = models.installed().filter { it.id != bundle && it.locale.language == language && prefs.defaultVoice(it.id) != null }
-        return Catalog.preferred(others, prefs.bundleForLanguage(language))?.let { prefs.defaultVoice(it.id) }
+        val others = models.installed().filter { it.id != bundle && prefs.defaultVoice(it.id) != null }
+        return Catalog.bundle(bundle)?.locales.orEmpty().firstNotNullOfOrNull { l ->
+            Catalog.preferred(others.filter { it.localeFor(l.language) != null }, prefs.bundleForLanguage(l.language), l.language)
+        }?.let { prefs.defaultVoice(it.id) }
     }
 
     /** Picks the voice to use for [bundle]: [requested] if usable, else the default, else any. */
@@ -164,6 +167,12 @@ class EngineManager(
             keys.map { loaded.remove(it)!! }
         }
         victims.forEach { closeLoaded(it) }
+    }
+
+    /** Runs [action] while [bundle] is unloaded and cannot be loaded. */
+    fun whileUnloaded(bundle: String, action: () -> Unit) = synchronized(bundleLock(bundle)) {
+        release(bundle)
+        action()
     }
 
     private fun closeLoaded(l: Loaded) {

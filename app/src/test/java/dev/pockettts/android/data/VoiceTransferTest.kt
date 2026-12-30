@@ -33,6 +33,8 @@ class VoiceTransferTest {
         val models = ModelStore(storage, CoroutineScope(Dispatchers.Default)) { voices }
         val system = SystemVoices(models, voices)
 
+        /** The app as it finds things when it starts again. */
+        fun restarted() = ModelStore(storage, CoroutineScope(Dispatchers.Default)) { voices }
         fun install(vararg bundles: String) = bundles.forEach { b ->
             storage.boot("models/$b/.complete").apply { parentFile!!.mkdirs(); writeText("1") }
             val v = Catalog.bundle(b)!!.defaultVoice
@@ -89,6 +91,86 @@ class VoiceTransferTest {
         // While April is there, its names mean April.
         p.install("english_2026-04"); p.voices.refresh()
         assertEquals("english_2026-04", p.system.find("Alba, English")!!.spec.id)
+    }
+
+    @Test fun anOlderInstallKeepsSpeakingUntilItsUpdateIsComplete() {
+        val p = Phone("a"); p.install("german", "hindi")
+        val model = File(p.root, "boot/models/german/bundle.json").apply { writeText("april") }
+        assertEquals("only German has a newer version", setOf("german"), p.restarted().updates.value.keys)
+        val mix = p.voices.createCustom("Mix", VoiceOrigin.BLEND, "", tone(0.05), true, "german", print(0.25f))
+        val dir = File(p.root, "private/voices/custom/$mix")
+        assertTrue(File(dir, "emb_german.safetensors").exists())
+        assertTrue(p.voices.syncBootVoices(mapOf("german" to "c:$mix")).isEmpty())
+
+        // Stopped halfway through the download: nothing changes.
+        val new = File(p.root, "boot/updates/german").apply { mkdirs() }
+        File(new, "bundle.json").writeText("new")
+        assertEquals(setOf("german"), p.restarted().updates.value.keys)
+        assertEquals("april", model.readText())
+
+        // Stopped between the download and putting it in place.
+        File(new, ".complete").writeText("1\n2")
+        val after = p.restarted()
+        assertTrue(after.updates.value.isEmpty())
+        assertTrue(after.isInstalled("german"))
+        assertEquals("new", model.readText())
+        assertFalse(new.exists())
+
+        // Same names, same built-in voices, but the old voice print does not fit the new model.
+        assertEquals("german" to "b:juergen", p.system.find("Jürgen, German")!!.let { it.spec.id to it.voiceId })
+        assertEquals("c:$mix", p.system.find("Mix, German")!!.voiceId)
+        assertEquals(listOf("german" to "c:$mix"), p.voices.syncBootVoices(mapOf("german" to "c:$mix")))
+        assertTrue("the old print is kept for exports", File(dir, "emb_german.safetensors").exists())
+        val made = p.voices.createCustom("New mix", VoiceOrigin.BLEND, "", tone(0.06), true, "german", print(0.5f))
+        assertTrue(File(p.root, "private/voices/custom/$made/emb_german-v2.safetensors").exists())
+        // The new print travels to another phone.
+        val b = Phone("b"); b.voices.finishImport(b.open(p.export(made)))
+        assertTrue(File(b.root, "private/voices/custom/$made/emb_german-v2.safetensors").exists())
+    }
+
+    @Test fun replacingAModelSurvivesBeingStopped() {
+        val p = Phone("a"); val boot = File(p.root, "boot")
+        fun put(path: String, text: String) = File(boot, path).apply { parentFile!!.mkdirs(); writeText(text) }
+        // The old one was already moved aside, the new one not yet put in place.
+        put("updates/german.old/.complete", "1"); put("updates/german/.complete", "1\n2")
+        assertTrue(p.restarted().isInstalled("german"))
+        assertEquals(2, ModelStore.installedVersion(p.storage, "german"))
+        assertFalse(File(boot, "updates/german.old").exists())
+        // Put in place, but the old one not deleted yet.
+        put("updates/german.old/.complete", "1")
+        p.restarted()
+        assertFalse(File(boot, "updates/german.old").exists())
+        assertEquals(2, ModelStore.installedVersion(p.storage, "german"))
+        // An install from before 0.2 has its model in private storage.
+        File(p.root, "private/models/italian/.complete").apply { parentFile!!.mkdirs(); writeText("1") }
+        put("updates/italian/.complete", "1\n2")
+        assertTrue(p.restarted().isInstalled("italian"))
+        assertFalse(File(p.root, "private/models/italian").exists())
+    }
+
+    @Test fun oneModelForSeveralLanguages() {
+        val p = Phone("a"); p.install("hindi", "tamil", "indic")
+        val names = p.system.list().map { it.name }
+        assertEquals(names.size, names.toSet().size)
+        for (l in listOf("Hindi", "Marathi", "Tamil", "Telugu", "Kannada", "Malayalam")) {
+            val v = p.system.find("Geetha, $l multilingual")!!
+            assertEquals("indic", v.spec.id)
+            assertEquals(l, v.locale.getDisplayLanguage(java.util.Locale.ENGLISH))
+        }
+        assertEquals("tamil", p.system.find("Geetha, Tamil")!!.spec.id)
+        assertEquals("Geetha, Tamil multilingual", p.system.nameOf("indic", "b:geetha", "ta"))
+        assertEquals("Geetha, Hindi multilingual", p.system.nameOf("indic", "b:geetha"))
+        // It stands in where the model of a language is gone, in that language.
+        p.models.delete("tamil")
+        p.voices.refresh()
+        assertEquals("indic" to "ta", p.system.find("Geetha, Tamil")!!.let { it.spec.id to it.locale.language })
+
+        // Adding it does not change what speaks a language that has its own model.
+        val (hindi, tamil, indic) = listOf("hindi", "tamil", "indic").map { Catalog.bundle(it)!! }
+        assertEquals(hindi, Catalog.preferred(listOf(indic, hindi), null, "hi"))
+        assertEquals(tamil, Catalog.preferred(listOf(indic, tamil), null, "ta"))
+        assertEquals(indic, Catalog.preferred(listOf(indic, tamil), "indic", "ta"))
+        for (spec in Catalog.bundles) for (l in spec.locales) assertTrue("$l", l.language == "en" || Catalog.sampleTextIn(l.language) != Catalog.sampleTextIn("en"))
     }
 
     @Test fun decemberIsTheDefaultUnlessTheUserChose() {

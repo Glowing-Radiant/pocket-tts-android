@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -25,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -32,22 +34,35 @@ import dev.pockettts.android.PocketApp
 import dev.pockettts.android.data.BundleSpec
 import dev.pockettts.android.data.BundleStatus
 import dev.pockettts.android.data.Catalog
+import java.util.Locale
+
+@Composable
+private fun Progress(st: BundleStatus.Downloading, onPause: () -> Unit) {
+    LinearProgressIndicator(progress = { st.fraction }, modifier = Modifier.fillMaxWidth())
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            "${formatMb(st.done)} of ${formatMb(st.total)} · ${st.file}",
+            style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+        )
+        TextButton(onClick = onPause) { Text("Pause") }
+    }
+}
 
 @Composable
 fun ModelsScreen(app: PocketApp) {
     val status by app.models.status.collectAsState()
+    val updates by app.models.updates.collectAsState()
     val prefsRev by app.prefs.changes.collectAsState()
     var confirmDelete by remember { mutableStateOf<BundleSpec?>(null) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
-            "Models are downloaded once from Hugging Face and then run offline. Kyutai's models cover English and five European " +
-                "languages; community models built on Pocket TTS add Dutch, Hindi, Tamil, Telugu, Basque and Indonesian.",
+            "Models are downloaded once from Hugging Face and then run offline. Kyutai's models cover English and six European " +
+                "languages; community models built on Pocket TTS add six Indian languages, Basque and Indonesian.",
             style = MaterialTheme.typography.bodyMedium,
         )
-        Catalog.bundles.groupBy { it.locale.language }.forEach { (lang, specs) ->
-            SectionTitle(specs.first().locale.getDisplayLanguage(specs.first().locale).replaceFirstChar { it.uppercase() })
-            val installedHere = specs.filter { status[it.id] == BundleStatus.Installed }
+        Catalog.bundles.groupBy { if (it.alsoSpeaks.isEmpty()) it.locale.language else it.id }.forEach { (_, specs) ->
+            SectionTitle(specs.first().let { s -> if (s.alsoSpeaks.isEmpty()) s.locale.getDisplayLanguage(s.locale).replaceFirstChar { it.uppercase() } else s.title })
             specs.forEach { spec ->
                 val st = status[spec.id] ?: BundleStatus.NotInstalled
                 SectionCard {
@@ -57,26 +72,37 @@ fun ModelsScreen(app: PocketApp) {
                             Text("${spec.note} ${spec.layers} layers · ~${spec.approxMb} MB", style = MaterialTheme.typography.bodySmall)
                             Text(spec.credit, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        if (installedHere.size > 1 && st == BundleStatus.Installed) {
-                            val chosen = remember(prefsRev) { Catalog.preferred(installedHere, app.prefs.bundleForLanguage(lang))?.id }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                RadioButton(selected = chosen == spec.id, onClick = { app.prefs.setBundleForLanguage(lang, spec.id); app.engines.release() })
-                                Text("System", style = MaterialTheme.typography.labelSmall)
+                    }
+                    // Which model Android uses, for each language that more than one installed model speaks.
+                    if (st == BundleStatus.Installed) for (locale in spec.locales) {
+                        val lang = locale.language
+                        val rivals = Catalog.bundles.filter { status[it.id] == BundleStatus.Installed && it.localeFor(lang) != null }
+                        if (rivals.size < 2) continue
+                        val chosen = remember(prefsRev, rivals) { Catalog.preferred(rivals, app.prefs.bundleForLanguage(lang), lang)?.id }
+                        Row(
+                            Modifier.fillMaxWidth().selectable(chosen == spec.id, role = Role.RadioButton) {
+                                app.prefs.setBundleForLanguage(lang, spec.id); app.engines.release()
+                            }.padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = chosen == spec.id, onClick = null)
+                            Text("Android uses this for ${locale.getDisplayLanguage(Locale.ENGLISH)}", Modifier.padding(start = 12.dp))
+                        }
+                    }
+                    updates[spec.id]?.let { update ->
+                        Text("A better version is available (~${spec.approxMb} MB). It misreads fewer words, and its built-in voices no longer cut off. This one keeps speaking until the new one is ready.")
+                        when (update) {
+                            is BundleStatus.Downloading -> Progress(update) { app.models.cancel(spec.id) }
+                            is BundleStatus.Failed -> {
+                                Text("Update failed: ${update.message}", color = MaterialTheme.colorScheme.error)
+                                Button(onClick = { app.models.update(spec.id) }) { Text("Resume update") }
                             }
+                            else -> Button(onClick = { app.models.update(spec.id) }) { Text("Update") }
                         }
                     }
                     when (st) {
                         BundleStatus.NotInstalled -> Button(onClick = { app.models.download(spec.id) }) { Text("Download") }
-                        is BundleStatus.Downloading -> {
-                            LinearProgressIndicator(progress = { st.fraction }, modifier = Modifier.fillMaxWidth())
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    "${formatMb(st.done)} of ${formatMb(st.total)} · ${st.file}",
-                                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
-                                )
-                                TextButton(onClick = { app.models.cancel(spec.id) }) { Text("Pause") }
-                            }
-                        }
+                        is BundleStatus.Downloading -> Progress(st) { app.models.cancel(spec.id) }
                         BundleStatus.Installed -> Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("Installed · ${formatMb(app.models.sizeOnDisk(spec.id))}", modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.primary)
                             OutlinedButton(onClick = { confirmDelete = spec }) { Text("Delete") }

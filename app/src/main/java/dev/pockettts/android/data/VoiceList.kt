@@ -1,6 +1,7 @@
 package dev.pockettts.android.data
 
 import java.text.Collator
+import java.util.Locale
 
 /** One voice in the Voices tab. A custom voice is one row, whatever number of models it can speak with. */
 data class VoiceRow(
@@ -101,7 +102,8 @@ object VoiceList {
 
     private fun matches(r: VoiceRow, words: List<String>): Boolean {
         if (words.isEmpty()) return true
-        val text = (listOf(r.name, r.about) + r.models.map { SystemVoices.modelLabel(it) }).joinToString(" ").lowercase()
+        val text = (listOf(r.name, r.about) + r.models.map { SystemVoices.modelLabel(it) } +
+            r.models.flatMap { m -> m.alsoSpeaks.ifEmpty { null }?.let { m.locales }.orEmpty() }.map { it.getDisplayLanguage(Locale.ENGLISH) }).joinToString(" ").lowercase()
             .split(Regex("[\\s(),·]+"))
         return words.all { w -> text.any { it.startsWith(w) } }
     }

@@ -13,7 +13,7 @@ class SystemVoices(
     /** The model the user chose for a language, if any. */
     private val choice: (String) -> String? = { null },
 ) {
-    class Entry(val spec: BundleSpec, val voiceId: String, val name: String)
+    class Entry(val spec: BundleSpec, val locale: Locale, val voiceId: String, val name: String)
 
     private class Snapshot(val key: Any, val entries: List<Entry>) {
         val byName = entries.associateBy { it.name }
@@ -27,14 +27,18 @@ class SystemVoices(
         val key = voices.revision.value to installed.map { it.id }
         cached?.takeIf { it.key == key }?.let { return it }
         return Snapshot(key, installed.flatMap { spec ->
-            voices.voicesFor(spec.id).map { Entry(spec, it.id, "${it.name}, ${modelLabel(spec)}") }
+            val of = voices.voicesFor(spec.id)
+            spec.locales.flatMap { l -> of.map { Entry(spec, l, it.id, "${it.name}, ${label(spec, l)}") } }
         }).also { cached = it }
     }
 
     fun list(): List<Entry> = snapshot().entries
 
-    fun nameOf(bundle: String, voiceId: String): String? =
-        snapshot().entries.firstOrNull { it.spec.id == bundle && it.voiceId == voiceId }?.name
+    /** [language] matters for models that speak several; without it, their main one is meant. */
+    fun nameOf(bundle: String, voiceId: String, language: String? = null): String? {
+        val of = snapshot().entries.filter { it.spec.id == bundle && it.voiceId == voiceId }
+        return (of.firstOrNull { it.locale.language == language } ?: of.firstOrNull())?.name
+    }
 
     /**
      * The usable voice called [name]; also understands the names used before 0.2, which apps may have
@@ -47,11 +51,11 @@ class SystemVoices(
     }
 
     private fun standIn(name: String, s: Snapshot): Entry? {
-        for (gone in Catalog.bundles) {
-            val same = s.entries.filter { it.spec.id != gone.id && it.spec.locale.language == gone.locale.language }
-            val matches = same.filter { name == "${it.name.removeSuffix(", ${modelLabel(it.spec)}")}, ${modelLabel(gone)}" || name == oldName(gone, it.voiceId) }
+        for (gone in Catalog.bundles) for (l in gone.locales) {
+            val same = s.entries.filter { it.spec.id != gone.id && it.locale.language == l.language }
+            val matches = same.filter { name == "${it.name.removeSuffix(", ${label(it.spec, l)}")}, ${label(gone, l)}" || name == oldName(gone, it.voiceId) }
             if (matches.isEmpty()) continue
-            val model = Catalog.preferred(matches.map { it.spec }, choice(gone.locale.language))
+            val model = Catalog.preferred(matches.map { it.spec }, choice(l.language), l.language)
             return matches.first { it.spec == model }
         }
         return null
@@ -61,9 +65,12 @@ class SystemVoices(
     private fun oldName(spec: BundleSpec, voiceId: String) = "pocket-${spec.id}-${voiceId.replaceFirst(':', '-')}"
 
     companion object {
+        /** What the app calls a model. */
+        fun modelLabel(spec: BundleSpec): String = if (spec.alsoSpeaks.isEmpty()) label(spec, spec.locale) else spec.title
+
         /** Always in English, so a saved voice stays valid when the phone's language changes. */
-        fun modelLabel(spec: BundleSpec): String =
-            spec.locale.getDisplayLanguage(Locale.ENGLISH) + when {
+        private fun label(spec: BundleSpec, locale: Locale): String =
+            locale.getDisplayLanguage(Locale.ENGLISH) + when {
                 spec.edition.isNotEmpty() -> " ${spec.edition}"
                 spec.layers != 6 -> " ${spec.layers} layers"
                 else -> ""

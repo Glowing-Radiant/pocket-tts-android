@@ -24,6 +24,17 @@ class MultiBundleTest {
         Case("telugu", "voice_prompt.wav", "నమస్కారం. ఈ రోజు వాతావరణం చాలా బాగుంది."),
         Case("basque", "Maider.safetensors", "Kaixo. Gaur eguraldi ona dago eta kalera aterako naiz."),
         Case("indonesian", "../english_2026-04/casual.wav", "Selamat pagi. Ini model sintesis suara bahasa Indonesia."),
+        Case("german", "voices/juergen.safetensors", "Guten Morgen! Es ist 7 Uhr 45, und du hast drei neue Nachrichten."),
+        Case("german_24l", "voices/juergen.safetensors", "Guten Morgen! Es ist 7 Uhr 45, und du hast drei neue Nachrichten."),
+        Case("french", "voices/estelle.safetensors", "Bonjour ! Vous avez trois nouveaux messages « importants » : lisez-les."),
+        Case("spanish", "voices/lola.safetensors", "¡Buenos días! ¿Quieres leer los tres mensajes nuevos?"),
+        Case("italian", "voices/giovanni.safetensors", "Buongiorno! Hai tre nuovi messaggi da leggere."),
+        Case("portuguese", "voices/rafael.safetensors", "Bom dia! Você tem três novas mensagens para ler."),
+        Case("indic", "clips/geetha.wav", "नमस्ते। आज का plan बहुत simple है, आप कैसे हैं?"),
+        Case("indic", "clips/geetha.wav", "வணக்கம். இன்று வானிலை மிகவும் நன்றாக இருக்கிறது."),
+        Case("indic", "clips/syspin.wav", "నమస్కారం. ఈ రోజు వాతావరణం చాలా బాగుంది."),
+        Case("indic", "clips/syspin.wav", "नमस्कार. आज हवामान खूप छान आहे आणि मी बाहेर जात आहे."),
+        Case("indic", "clips/geetha.wav", "ನಮಸ್ಕಾರ. ಇಂದು ಹವಾಮಾನ ತುಂಬಾ ಚೆನ್ನಾಗಿದೆ."),
         Case("dutch", "daan.safetensors", "Hallo, dit is een test van de Nederlandse stem."),
     )
 
@@ -41,7 +52,7 @@ class MultiBundleTest {
                 eng.conditionVoice(prompt).use { v ->
                     val (audio, stats) = eng.synthesizeToAudio(c.text, v, SynthesisParams(seed = c.text.hashCode().toLong()))
                     println("BUNDLE ${c.dir}: kv=${eng.kvCacheLength} load=${eng.loadMs}ms ${"%.2f".format(stats.audioSeconds)}s audio, ${stats.frames} frames, ${"%.2f".format(stats.speedFactor)}x, chunks=${eng.planChunks(c.text).map { it.text }}")
-                    Wav.write(File(out, "lang_${c.dir}_${c.text.length}.wav"), audio)
+                    Wav.write(File(out, "lang_${c.dir}_${c.text.hashCode().toUInt()}.wav"), audio)
                     check(stats.audioSeconds in 0.8..20.0) { "${c.dir}: implausible duration ${stats.audioSeconds}" }
                 }
             }

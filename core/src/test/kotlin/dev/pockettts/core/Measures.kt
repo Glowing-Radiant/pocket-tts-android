@@ -9,6 +9,13 @@ internal fun distance(a: FloatArray, b: FloatArray): Double {
     return sqrt(d / n)
 }
 
+/** Pitch of a voice: the median of [takes], as a single sentence can be spoken noticeably higher or lower. */
+internal fun pitch(takes: List<Audio>): Double {
+    val each = takes.map { pitch(it) }.sorted()
+    println("  takes: ${each.map { it.toInt() }} Hz")
+    return each[each.size / 2]
+}
+
 /** Median pitch in Hz of the voiced parts, by autocorrelation. */
 internal fun pitch(a: Audio): Double {
     val x = FloatArray(a.samples.size / 3) { a.samples[it * 3] } // 8 kHz

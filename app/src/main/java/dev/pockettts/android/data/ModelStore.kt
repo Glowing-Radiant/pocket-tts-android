@@ -32,14 +32,38 @@ class ModelStore(
     private val scope: CoroutineScope,
     /** The voice id the user already chose for a model, or for another one of its language. */
     private val chosenVoice: (String) -> String? = { null },
+    /** Runs the action while the model is not in memory. */
+    private val whileUnloaded: (String, () -> Unit) -> Unit = { _, action -> action() },
     private val voices: () -> VoiceStore,
 ) {
     private val jobs = HashMap<String, Job>()
-    private val _status = MutableStateFlow(Catalog.bundles.associate { it.id to statusOnDisk(it.id) })
+    private val _status = MutableStateFlow(emptyMap<String, BundleStatus>())
     val status: StateFlow<Map<String, BundleStatus>> = _status
 
-    private fun path(bundle: String) = "models/$bundle"
-    private fun markerPath(bundle: String) = "${path(bundle)}/$MARKER"
+    /**
+     * Installed models with a newer version: [BundleStatus.NotInstalled] while it is only offered.
+     * The old version speaks until the new one is complete.
+     */
+    private val _updates: MutableStateFlow<Map<String, BundleStatus>>
+    val updates: StateFlow<Map<String, BundleStatus>> get() = _updates
+
+    init {
+        for (spec in Catalog.bundles) finishUpdate(spec)
+        _status.value = Catalog.bundles.associate { it.id to statusOnDisk(it.id) }
+        _updates = MutableStateFlow(offers())
+    }
+
+    private fun offers(): Map<String, BundleStatus> =
+        installed().filter { installedVersion(storage, it.id) < it.version }.associate { it.id to BundleStatus.NotInstalled }
+
+    /** Completes an update that was downloaded but not put in place, because the app was stopped. */
+    private fun finishUpdate(spec: BundleSpec) {
+        val new = updatePath(spec.id)
+        runCatching {
+            if (storage.boot("$new/$MARKER").exists()) storage.replace(path(spec.id), new)
+            else if (storage.boot(path(spec.id)).exists()) storage.delete("$new.old")
+        }.onFailure { Log.w(TAG, "Could not finish the update of ${spec.id}", it) }
+    }
 
     /** The folder of an installed model, or where a new download goes. */
     fun dir(bundle: String): File {
@@ -53,8 +77,9 @@ class ModelStore(
     fun isInstalled(bundle: String) = storage.locate(markerPath(bundle)).exists()
 
     /** Re-reads what is installed, after private storage became readable. */
-    fun refresh() = _status.update { old ->
-        old.mapValues { (id, s) -> if (s is BundleStatus.Downloading) s else statusOnDisk(id) }
+    fun refresh() {
+        _status.update { old -> old.mapValues { (id, s) -> if (s is BundleStatus.Downloading) s else statusOnDisk(id) } }
+        _updates.update { old -> offers() + old.filterValues { it is BundleStatus.Downloading } }
     }
 
     /** Moves models of an install from before 0.2 to boot storage. Blocking; needs private storage. */
@@ -63,7 +88,9 @@ class ModelStore(
             val p = path(spec.id)
             if (!storage.private(p).exists()) continue
             when {
-                storage.boot(markerPath(spec.id)).exists() -> storage.dropCopied(p)
+                storage.boot(markerPath(spec.id)).exists() ->
+                    // What is left of a version that was replaced before the first unlock is not a copy.
+                    if (!storage.dropCopied(p) && installedVersion(storage, spec.id) > 1) storage.private(p).deleteRecursively()
                 storage.private(markerPath(spec.id)).exists() ->
                     if (storage.copyToBoot(p)) Log.i(TAG, "Copied ${spec.id} to boot storage")
                     else Log.w(TAG, "${spec.id} stays in private storage for now")
@@ -85,28 +112,14 @@ class ModelStore(
         val spec = Catalog.bundle(bundle) ?: return
         jobs[bundle] = scope.launch(Dispatchers.IO) {
             try {
-                set(bundle, BundleStatus.Downloading(0, 0, "Preparing"))
-                val sizes = runCatching { remoteSizes(spec) }.getOrDefault(emptyMap())
-                val dir = dir(bundle).apply { mkdirs() }
-                // bundle.json first: it names the tokenizer and the optional BOS embedding.
-                Downloader.download(spec.source.url("bundle.json"), File(dir, "bundle.json")) {}
-                val cfg = BundleConfig.load(File(dir, "bundle.json"))
-                val files = (spec.files.filter { it != "bundle.json" && it != "tokenizer.model" && it != "bos_before_voice.npy" } +
-                    listOfNotNull(cfg.tokenizerFile, cfg.bosBeforeVoiceFile?.takeIf { cfg.insertBosBeforeVoice })).distinct()
-                val total = files.sumOf { sizes[it] ?: 0L }
-                val done = AtomicLong(files.filter { File(dir, it).exists() }.sumOf { File(dir, it).length() })
-                for (f in files) {
-                    Downloader.download(spec.source.url(f), File(dir, f)) { n ->
-                        set(bundle, BundleStatus.Downloading(done.addAndGet(n), total, f))
-                    }
-                }
-                spec.overrides?.let { File(dir, BundleConfig.OVERRIDES_FILE).writeText(it) }
+                val dir = dir(bundle)
+                fetch(spec, dir) { set(bundle, it) }
                 // A ready-made voice so the model is usable right away, and the one the user is used to.
                 val chosen = chosenVoice(bundle)?.takeIf { it.startsWith("b:") }?.removePrefix("b:")?.takeIf { spec.voice(it) != null }
                 for (v in listOfNotNull(spec.defaultVoice, chosen).distinct()) {
                     runCatching { voices().downloadBuiltin(bundle, v) }.onFailure { Log.w(TAG, "voice $v download failed", it) }
                 }
-                File(dir, MARKER).writeText(System.currentTimeMillis().toString())
+                complete(spec, dir)
                 set(bundle, BundleStatus.Installed)
             } catch (c: kotlinx.coroutines.CancellationException) {
                 set(bundle, BundleStatus.NotInstalled)
@@ -118,13 +131,64 @@ class ModelStore(
         }
     }
 
+    /** Downloads the newer version of an installed model next to it, then swaps them. */
+    fun update(bundle: String) {
+        if (jobs[bundle]?.isActive == true || bundle !in updates.value) return
+        val spec = Catalog.bundle(bundle) ?: return
+        jobs[bundle] = scope.launch(Dispatchers.IO) {
+            fun report(s: BundleStatus) = _updates.update { it + (bundle to s) }
+            try {
+                val dir = storage.boot(updatePath(bundle))
+                fetch(spec, dir, ::report)
+                complete(spec, dir)
+                whileUnloaded(bundle) { storage.replace(path(bundle), updatePath(bundle)) }
+                _updates.update { it - bundle }
+                voices().refresh() // custom voices need a new voice print
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                if (isInstalled(bundle)) report(BundleStatus.NotInstalled)
+                throw c
+            } catch (t: Throwable) {
+                Log.e(TAG, "update $bundle failed", t)
+                // Not if the model was deleted in the meantime.
+                if (isInstalled(bundle)) report(BundleStatus.Failed(t.message ?: t.javaClass.simpleName))
+            }
+        }
+    }
+
+    /** Downloads what is missing of [spec] into [dir]. */
+    private suspend fun fetch(spec: BundleSpec, dir: File, report: (BundleStatus) -> Unit) {
+        report(BundleStatus.Downloading(0, 0, "Preparing"))
+        val sizes = runCatching { remoteSizes(spec) }.getOrDefault(emptyMap())
+        // Never continue a download that was started from another source.
+        val source = File(dir, SOURCE)
+        val from = source.takeIf { it.exists() }?.readText()
+        if (if (from == null) spec.version > 1 else from != spec.source.url("")) dir.deleteRecursively()
+        dir.mkdirs()
+        source.writeText(spec.source.url(""))
+        // bundle.json first: it names the tokenizer and the optional BOS embedding.
+        Downloader.download(spec.source.url("bundle.json"), File(dir, "bundle.json")) {}
+        val cfg = BundleConfig.load(File(dir, "bundle.json"))
+        val files = (spec.files.filter { it != "bundle.json" && it != "tokenizer.model" && it != "bos_before_voice.npy" } +
+            listOfNotNull(cfg.tokenizerFile, cfg.bosBeforeVoiceFile?.takeIf { cfg.insertBosBeforeVoice })).distinct()
+        val total = files.sumOf { sizes[it] ?: 0L }
+        val done = AtomicLong(files.filter { File(dir, it).exists() }.sumOf { File(dir, it).length() })
+        for (f in files) {
+            Downloader.download(spec.source.url(f), File(dir, f)) { n -> report(BundleStatus.Downloading(done.addAndGet(n), total, f)) }
+        }
+        spec.overrides?.let { File(dir, BundleConfig.OVERRIDES_FILE).writeText(it) }
+    }
+
+    private fun complete(spec: BundleSpec, dir: File) = File(dir, MARKER).writeText("${System.currentTimeMillis()}\n${spec.version}")
+
     fun cancel(bundle: String) {
         jobs.remove(bundle)?.cancel()
     }
 
     fun delete(bundle: String) {
         cancel(bundle)
+        storage.delete(updatePath(bundle))
         storage.delete(path(bundle))
+        _updates.update { it - bundle }
         set(bundle, BundleStatus.NotInstalled)
     }
 
@@ -139,5 +203,14 @@ class ModelStore(
     companion object {
         private const val TAG = "ModelStore"
         private const val MARKER = ".complete"
+        private const val SOURCE = ".source"
+
+        private fun path(bundle: String) = "models/$bundle"
+        private fun updatePath(bundle: String) = "updates/$bundle"
+        private fun markerPath(bundle: String) = "${path(bundle)}/$MARKER"
+
+        /** The marker holds the time and, since 0.2, the version on a second line. */
+        fun installedVersion(storage: AppStorage, bundle: String): Int =
+            storage.locate(markerPath(bundle)).takeIf { it.exists() }?.readLines()?.getOrNull(1)?.toIntOrNull() ?: 1
     }
 }

@@ -76,6 +76,7 @@ import dev.pockettts.android.PocketApp
 import dev.pockettts.android.data.BundleSpec
 import dev.pockettts.android.data.Catalog
 import dev.pockettts.android.data.SpeakText
+import dev.pockettts.android.data.BundleStatus
 import dev.pockettts.android.data.SystemVoices
 import dev.pockettts.android.data.VoiceList
 import dev.pockettts.android.data.VoiceRow
@@ -93,13 +94,14 @@ fun SpeakScreen(app: PocketApp, openModels: () -> Unit, openVoices: () -> Unit) 
     val voicesRev by app.voices.revision.collectAsState()
     val prefsRev by app.prefs.changes.collectAsState()
     val installed = remember(statusMap) { app.models.installed() }
+    val updates by app.models.updates.collectAsState()
     var choosingVoice by rememberSaveable { mutableStateOf(false) }
 
     if (installed.isEmpty()) {
         Column(Modifier.padding(16.dp)) {
             SectionCard {
                 Text("Welcome to Pocket TTS", style = MaterialTheme.typography.titleLarge)
-                Text("Kyutai's Pocket TTS runs fully on your phone. Download a language model (56 to 330 MB) to start.")
+                Text("Kyutai's Pocket TTS runs fully on your phone. Download a language model (56 to 440 MB) to start.")
                 Button(onClick = openModels) { Text("Get a model") }
             }
         }
@@ -121,6 +123,10 @@ fun SpeakScreen(app: PocketApp, openModels: () -> Unit, openVoices: () -> Unit) 
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (updates[spec.id] == BundleStatus.NotInstalled) SectionCard {
+                Text("There is a better ${SystemVoices.modelLabel(spec)} model. It misreads fewer words, and its built-in voices no longer cut off.")
+                Button(onClick = openModels) { Text("Open Models to update") }
+            }
             VoiceCard(spec, voice, loading = rows == null) { choosingVoice = true }
             TextInput(vm.text, vm::write, spec)
             SoundSettings(ui, vm)

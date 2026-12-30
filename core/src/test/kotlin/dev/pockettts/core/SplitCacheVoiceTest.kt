@@ -68,10 +68,10 @@ class SplitCacheVoiceTest {
         assumeTrue(dir.isDirectory)
         val text = "The quick brown fox jumps over the lazy dog. How are you doing today? I am glad to hear from you."
         PocketTtsEngine(dir).use { eng ->
-            fun speak(p: VoicePrompt) = eng.conditionVoice(p).use { eng.synthesizeToAudio(text, it, SynthesisParams(seed = 5)).first }
+            fun speak(p: VoicePrompt) = eng.conditionVoice(p).use { List(3) { n -> eng.synthesizeToAudio(text, it, SynthesisParams(seed = 5L + n)).first } }
             val woman = speak(VoicePrompt.State.load(File(dir, "voices/alba.safetensors")))
             val man = speak(VoicePrompt.State.load(File(dir, "voices/bill_boerst.safetensors")))
-            val pitches = listOf(woman, speak(eng.encodeVoice(woman)), man, speak(eng.encodeVoice(man))).map { pitch(it) }
+            val pitches = listOf(woman, speak(eng.encodeVoice(woman[0])), man, speak(eng.encodeVoice(man[0]))).map { pitch(it) }
             println("median pitch of Alba, her clone, Bill, his clone: ${pitches.map { it.toInt() }} Hz")
             val (alba, albaClone, bill, billClone) = pitches
             assertTrue(alba > bill)

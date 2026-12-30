@@ -8,6 +8,7 @@ import android.speech.tts.TextToSpeechService
 import android.speech.tts.Voice
 import android.util.Log
 import dev.pockettts.android.PocketApp
+import dev.pockettts.android.data.BundleSpec
 import dev.pockettts.android.data.Catalog
 import dev.pockettts.core.PocketTtsEngine
 import dev.pockettts.core.SpeechRateProcessor
@@ -43,10 +44,12 @@ class PocketTtsService : TextToSpeechService() {
     /** The installed model for an ISO 639-2 language code, honouring the user's choice. */
     private fun bundleFor(iso3Lang: String?): String? {
         if (iso3Lang.isNullOrEmpty()) return null
-        val installed = app.models.installed().filter { safeIso3(it.locale) == iso3Lang.lowercase() }
-        if (installed.isEmpty()) return null
-        return Catalog.preferred(installed, app.prefs.bundleForLanguage(installed.first().locale.language))?.id
+        val language = localeIn(app.models.installed(), iso3Lang)?.language ?: return null
+        return Catalog.preferred(app.models.installed().filter { it.localeFor(language) != null }, app.prefs.bundleForLanguage(language), language)?.id
     }
+
+    private fun localeIn(specs: List<BundleSpec>, iso3Lang: String?): Locale? =
+        specs.firstNotNullOfOrNull { spec -> spec.locales.firstOrNull { safeIso3(it) == iso3Lang?.lowercase() } }
 
     private fun safeIso3(l: Locale) = runCatching { l.isO3Language }.getOrDefault("")
     private fun safeIso3Country(l: Locale) = runCatching { l.isO3Country }.getOrDefault("")
@@ -54,11 +57,11 @@ class PocketTtsService : TextToSpeechService() {
     private fun availability(lang: String?, country: String?): Int {
         val bundle = bundleFor(lang)
         if (bundle == null) {
-            val known = Catalog.bundles.any { safeIso3(it.locale) == lang?.lowercase() }
+            val known = localeIn(Catalog.bundles, lang) != null
             return if (known) TextToSpeech.LANG_MISSING_DATA else TextToSpeech.LANG_NOT_SUPPORTED
         }
         val spec = Catalog.bundle(bundle)!!
-        return if (!country.isNullOrEmpty() && safeIso3Country(spec.locale).equals(country, true)) TextToSpeech.LANG_COUNTRY_AVAILABLE
+        return if (!country.isNullOrEmpty() && safeIso3Country(localeIn(listOf(spec), lang)!!).equals(country, true)) TextToSpeech.LANG_COUNTRY_AVAILABLE
         else TextToSpeech.LANG_AVAILABLE
     }
 
@@ -79,7 +82,7 @@ class PocketTtsService : TextToSpeechService() {
 
     override fun onGetVoices(): List<Voice> = app.systemVoices.list().map {
         Voice(
-            it.name, it.spec.locale, Voice.QUALITY_VERY_HIGH, Voice.LATENCY_NORMAL, false,
+            it.name, it.locale, Voice.QUALITY_VERY_HIGH, Voice.LATENCY_NORMAL, false,
             setOf("pocket-tts", if (it.voiceId.startsWith("c:")) "custom" else "builtin"),
         )
     }
@@ -96,7 +99,7 @@ class PocketTtsService : TextToSpeechService() {
     override fun onGetDefaultVoiceNameFor(lang: String?, country: String?, variant: String?): String? {
         val b = bundleFor(lang) ?: return null
         val v = app.engines.resolveVoice(b, null) ?: return null
-        return app.systemVoices.nameOf(b, v)
+        return app.systemVoices.nameOf(b, v, localeIn(app.models.installed(), lang)?.language)
     }
 
     private fun warm(bundle: String, voice: String?) {

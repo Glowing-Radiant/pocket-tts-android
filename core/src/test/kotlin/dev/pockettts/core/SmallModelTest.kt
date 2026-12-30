@@ -49,10 +49,10 @@ class SmallModelTest {
     @Test
     fun voicesKeepTheirPitch() = withEngine { eng ->
         val text = "The quick brown fox jumps over the lazy dog. How are you doing today? I am glad to hear from you."
-        fun speak(p: VoicePrompt) = eng.conditionVoice(p).use { eng.synthesizeToAudio(text, it, SynthesisParams(seed = 5)).first }
+        fun speak(p: VoicePrompt) = eng.conditionVoice(p).use { List(3) { n -> eng.synthesizeToAudio(text, it, SynthesisParams(seed = 5L + n)).first } }
         val woman = speak(saved("alba"))
         val man = speak(saved("bill_boerst"))
-        val (alba, albaClone, bill, billClone) = listOf(woman, speak(eng.encodeVoice(woman)), man, speak(eng.encodeVoice(man))).map { pitch(it) }
+        val (alba, albaClone, bill, billClone) = listOf(woman, speak(eng.encodeVoice(woman[0])), man, speak(eng.encodeVoice(man[0]))).map { pitch(it) }
         println("median pitch of Alba, her clone, Bill, his clone: ${listOf(alba, albaClone, bill, billClone).map { it.toInt() }} Hz")
         assertTrue(alba > bill)
         assertTrue(albaClone / alba in 0.85..1.15)

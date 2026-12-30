@@ -42,12 +42,12 @@ Nothing leaves the phone. Downloading models and built-in voices is the only net
 | English, December 2026 (default) | Kyutai `english_2026-10_wer_rl` (ONNX by [stephvax](https://huggingface.co/stephvax/pocket-tts-onnx)) | 27 Kyutai voices | yes |
 | English, small (56 MB) | Kyutai `english_18m_refl_2026-10` (ONNX by [btxev3](https://huggingface.co/btxev3/pocket-tts-onnx)) | 27 Kyutai voices | yes |
 | English, April 2026 | Kyutai `english_2026-04` (ONNX by KevinAHM) | 27 Kyutai voices | yes |
-| German, Spanish, Italian, Portuguese | Kyutai, 6-layer and 24-layer | 27 Kyutai voices | yes |
-| French | Kyutai, 24-layer | 27 Kyutai voices | yes |
+| German, French, Spanish, Italian, Portuguese | Kyutai, 6-layer (ONNX by btxev3) and 24-layer (ONNX by stephvax) | 27 Kyutai voices | yes |
 | Dutch | Kyutai (ONNX by lineofflight) | 27 Kyutai voices | no (no encoder in the export) |
 | Hindi | [Saryps Labs](https://huggingface.co/saryps-labs/pocket-tts-hindi), CC BY 4.0 | Kyutai clips, cloned on the phone | yes |
 | Tamil | [Prasad Vittaldev](https://huggingface.co/prasadvittaldev/pocket-tts-tamil-onnx-int4), CC BY 4.0, int4 | Geetha | yes |
 | Telugu | [Prasad Vittaldev](https://huggingface.co/prasadvittaldev/pocket-tts-telugu-female-syspin), MIT, int4 | Syspin (one fixed voice) | no effect |
+| Hindi, Marathi, Tamil, Telugu, Kannada, Malayalam in one model, also mixed with English | [Thanushttk](https://huggingface.co/Thanushttk/pocket-tts-multilingual), CC BY 4.0 (ONNX by btxev3) | Geetha, Syspin, Kyutai clips | yes |
 | Basque | [itzune](https://huggingface.co/itzune/pocket-tts-basque-onnx), CC BY 4.0 | Maider, Antton, Nahia, Ane, Aitor | yes |
 | Indonesian | [anak10thn](https://huggingface.co/anak10thn/pocket-tts-indonesian), CC BY 4.0 | 4 Common Voice speakers (CC0) | yes |
 
