@@ -1,6 +1,5 @@
 package dev.pockettts.android.data
 
-import android.content.Context
 import android.util.Log
 import dev.pockettts.core.BundleConfig
 import kotlinx.coroutines.CoroutineScope
@@ -27,20 +26,45 @@ sealed class BundleStatus {
     data class Failed(val message: String) : BundleStatus()
 }
 
-/** Installed language models under `files/models/<bundle>/`. */
-class ModelStore(context: Context, private val scope: CoroutineScope, private val voices: () -> VoiceStore) {
-    private val root = File(context.filesDir, "models")
+/** Installed language models under `models/<bundle>/` in boot storage (see [AppStorage]). */
+class ModelStore(private val storage: AppStorage, private val scope: CoroutineScope, private val voices: () -> VoiceStore) {
     private val jobs = HashMap<String, Job>()
     private val _status = MutableStateFlow(Catalog.bundles.associate { it.id to statusOnDisk(it.id) })
     val status: StateFlow<Map<String, BundleStatus>> = _status
 
-    fun dir(bundle: String) = File(root, bundle)
-    private fun marker(bundle: String) = File(dir(bundle), ".complete")
+    private fun path(bundle: String) = "models/$bundle"
+    private fun markerPath(bundle: String) = "${path(bundle)}/$MARKER"
+
+    /** The folder of an installed model, or where a new download goes. */
+    fun dir(bundle: String): File {
+        val marker = storage.locate(markerPath(bundle))
+        return if (marker.exists()) marker.parentFile!! else storage.boot(path(bundle))
+    }
 
     private fun statusOnDisk(bundle: String): BundleStatus =
-        if (marker(bundle).exists()) BundleStatus.Installed else BundleStatus.NotInstalled
+        if (isInstalled(bundle)) BundleStatus.Installed else BundleStatus.NotInstalled
 
-    fun isInstalled(bundle: String) = marker(bundle).exists()
+    fun isInstalled(bundle: String) = storage.locate(markerPath(bundle)).exists()
+
+    /** Re-reads what is installed, after private storage became readable. */
+    fun refresh() = _status.update { old ->
+        old.mapValues { (id, s) -> if (s is BundleStatus.Downloading) s else statusOnDisk(id) }
+    }
+
+    /** Moves models of an install from before 0.2 to boot storage. Blocking; needs private storage. */
+    fun migrate() {
+        for (spec in Catalog.bundles) {
+            val p = path(spec.id)
+            if (!storage.private(p).exists()) continue
+            when {
+                storage.boot(markerPath(spec.id)).exists() -> storage.dropCopied(p)
+                storage.private(markerPath(spec.id)).exists() ->
+                    if (storage.copyToBoot(p)) Log.i(TAG, "Copied ${spec.id} to boot storage")
+                    else Log.w(TAG, "${spec.id} stays in private storage for now")
+                else -> storage.private(p).deleteRecursively() // an unfinished download
+            }
+        }
+    }
 
     fun installed(): List<BundleSpec> = Catalog.bundles.filter { isInstalled(it.id) }
 
@@ -74,7 +98,7 @@ class ModelStore(context: Context, private val scope: CoroutineScope, private va
                 // A ready-made voice so the model is usable right away.
                 runCatching { voices().downloadBuiltin(bundle, spec.defaultVoice) }
                     .onFailure { Log.w(TAG, "default voice download failed", it) }
-                marker(bundle).writeText(System.currentTimeMillis().toString())
+                File(dir, MARKER).writeText(System.currentTimeMillis().toString())
                 set(bundle, BundleStatus.Installed)
             } catch (c: kotlinx.coroutines.CancellationException) {
                 set(bundle, BundleStatus.NotInstalled)
@@ -92,7 +116,7 @@ class ModelStore(context: Context, private val scope: CoroutineScope, private va
 
     fun delete(bundle: String) {
         cancel(bundle)
-        dir(bundle).deleteRecursively()
+        storage.delete(path(bundle))
         set(bundle, BundleStatus.NotInstalled)
     }
 
@@ -104,5 +128,8 @@ class ModelStore(context: Context, private val scope: CoroutineScope, private va
         }
     }
 
-    companion object { private const val TAG = "ModelStore" }
+    companion object {
+        private const val TAG = "ModelStore"
+        private const val MARKER = ".complete"
+    }
 }

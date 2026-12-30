@@ -5,14 +5,27 @@ import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
-/** Settings shared by the companion app and the system TTS service (same process). */
-class Prefs(context: Context) {
-    private val sp = context.getSharedPreferences("pocket_tts", Context.MODE_PRIVATE)
+/**
+ * Settings shared by the companion app and the system TTS service (same process). They live in
+ * boot storage (see [AppStorage]) so they apply before the first unlock too.
+ */
+class Prefs(private val context: Context) {
+    private val bootContext = context.createDeviceProtectedStorageContext()
+    @Volatile private var sp = open()
     private val _changes = MutableStateFlow(0)
     /** Bumps whenever a setting changes, so UI can recompute derived state. */
     val changes: StateFlow<Int> = _changes
 
     private fun bump() { _changes.value++ }
+
+    private fun open() = bootContext.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+
+    /** Takes over the settings of an install from before 0.2. Call once private storage is readable. */
+    fun adoptPrivate() {
+        bootContext.moveSharedPreferencesFrom(context, NAME)
+        sp = open()
+        bump()
+    }
 
     /** Model used for a language (ISO 639 code, e.g. "en") by the system engine. */
     fun bundleForLanguage(lang: String): String? = sp.getString("bundle_$lang", null)
@@ -55,4 +68,6 @@ class Prefs(context: Context) {
     var cloningConsentAccepted: Boolean
         get() = sp.getBoolean("consent", false)
         set(v) { sp.edit { putBoolean("consent", v) }; bump() }
+
+    private companion object { const val NAME = "pocket_tts" }
 }

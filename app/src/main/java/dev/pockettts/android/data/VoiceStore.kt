@@ -32,10 +32,12 @@ data class VoiceEntry(
  * Built-in voices are model-specific transformer states downloaded per language.
  * Custom voices are stored as a reference recording (the source of truth, usable by every
  * language model) plus a per-model cache of the speaker embedding computed from it.
+ *
+ * Built-in voices live in boot storage, custom voices in private storage (see [AppStorage]).
+ * For the lock screen after a reboot, [syncBootVoices] keeps a copy of just the embedding of
+ * each model's default custom voice in boot storage: no recording and no name.
  */
-class VoiceStore(private val context: Context) {
-    private val builtinRoot = File(context.filesDir, "voices/builtin")
-    private val customRoot = File(context.filesDir, "voices/custom")
+class VoiceStore(private val context: Context, private val storage: AppStorage) {
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
     private val _revision = MutableStateFlow(0)
     /** Bumps on every change of the voice list. */
@@ -53,17 +55,38 @@ class VoiceStore(private val context: Context) {
 
     private fun changed() { _revision.value++ }
 
+    /** Announces that the voice list may differ, after private storage became readable. */
+    fun refresh() = changed()
+
+    /** Moves built-in voices of an install from before 0.2 to boot storage. Blocking; needs private storage. */
+    fun migrate() {
+        for (dir in storage.private(BUILTIN).listFiles().orEmpty()) {
+            for (f in dir.listFiles().orEmpty()) {
+                val p = "$BUILTIN/${dir.name}/${f.name}"
+                when {
+                    f.name.endsWith(".part") -> f.delete()
+                    storage.boot(p).exists() -> storage.dropCopied(p)
+                    else -> storage.copyToBoot(p)
+                }
+            }
+            dir.delete() // only succeeds once it is empty
+        }
+    }
+
     // ------------------------------------------------------------------ built-in
 
     /** A built-in voice's precomputed transformer state (Kyutai or repo voices). */
-    fun builtinFile(bundle: String, key: String) = File(builtinRoot, "$bundle/$key.safetensors")
+    fun builtinFile(bundle: String, key: String) = storage.locate("$BUILTIN/$bundle/$key.safetensors")
 
     /** A built-in voice's audio prompt, cloned on the phone (models without precomputed voices). */
     fun builtinClip(bundle: String, key: String): File? =
-        File(builtinRoot, bundle).listFiles()?.firstOrNull { it.name.startsWith("$key.clip.") }
+        listOfNotNull(storage.boot("$BUILTIN/$bundle"), if (storage.isUnlocked) storage.private("$BUILTIN/$bundle") else null)
+            .firstNotNullOfOrNull { dir ->
+                dir.listFiles()?.firstOrNull { it.name.startsWith("$key.clip.") && !it.name.endsWith(".part") }
+            }
 
     /** Cached speaker embedding of a clip voice. */
-    fun builtinClipEmbedding(bundle: String, key: String) = File(builtinRoot, "$bundle/$key.emb.safetensors")
+    fun builtinClipEmbedding(bundle: String, key: String) = storage.locate("$BUILTIN/$bundle/$key.emb.safetensors")
 
     fun hasBuiltin(bundle: String, key: String) = builtinFile(bundle, key).exists() || builtinClip(bundle, key) != null
 
@@ -73,16 +96,15 @@ class VoiceStore(private val context: Context) {
         val v = spec.voice(key) ?: error("Unknown voice $key for $bundle")
         val url = Catalog.voiceUrl(spec, v)
         val f = if (v.kind == BuiltinVoice.Kind.CLIP) {
-            File(builtinRoot, "$bundle/$key.clip.${url.substringAfterLast('.').lowercase().take(5)}")
+            storage.boot("$BUILTIN/$bundle/$key.clip.${url.substringAfterLast('.').lowercase().take(5)}")
         } else builtinFile(bundle, key)
         Downloader.download(url, f) {}
         changed()
     }
 
     fun deleteBuiltin(bundle: String, key: String) {
-        builtinFile(bundle, key).delete()
-        builtinClip(bundle, key)?.delete()
-        builtinClipEmbedding(bundle, key).delete()
+        val clip = builtinClip(bundle, key)?.name
+        for (name in listOfNotNull("$key.safetensors", clip, "$key.emb.safetensors")) storage.delete("$BUILTIN/$bundle/$name")
         changed()
     }
 
@@ -102,12 +124,35 @@ class VoiceStore(private val context: Context) {
 
     // ------------------------------------------------------------------ custom
 
-    private fun customDir(id: String) = File(customRoot, id)
+    private fun customDir(id: String) = storage.private("$CUSTOM/$id")
     fun referenceFile(id: String) = File(customDir(id), "reference.wav")
     private fun embeddingFile(id: String, bundle: String) = File(customDir(id), "emb_$bundle.safetensors")
+    private fun bootEmbeddingPath(id: String, bundle: String) = "$BOOT_CUSTOM/$bundle/$id.safetensors"
+
+    /**
+     * Makes boot storage hold the embeddings of exactly the custom voices in [defaults] (model id
+     * to voice id). Returns the ones whose embedding was not computed yet. Needs private storage.
+     */
+    @Synchronized
+    fun syncBootVoices(defaults: Map<String, String>): List<Pair<String, String>> {
+        val wanted = defaults.filterValues { it.startsWith("c:") }
+        val missing = ArrayList<Pair<String, String>>()
+        val keep = HashSet<File>()
+        for ((bundle, voice) in wanted) {
+            val id = voice.removePrefix("c:")
+            val src = embeddingFile(id, bundle)
+            val path = bootEmbeddingPath(id, bundle)
+            val dst = storage.boot(path)
+            keep.add(dst)
+            if (!src.exists()) missing.add(bundle to voice)
+            else if (!dst.exists() || dst.length() != src.length()) storage.mirrorToBoot(src, path)
+        }
+        storage.boot(BOOT_CUSTOM).walkBottomUp().filter { it.isFile && it !in keep }.forEach { it.delete() }
+        return missing
+    }
 
     fun customMetas(): List<CustomMeta> =
-        (customRoot.listFiles() ?: emptyArray()).mapNotNull { d ->
+        (if (storage.isUnlocked) storage.private(CUSTOM).listFiles().orEmpty() else emptyArray()).mapNotNull { d ->
             runCatching { json.decodeFromString(CustomMeta.serializer(), File(d, "meta.json").readText()) }.getOrNull()
                 ?.takeIf { referenceFile(it.id).exists() }
         }.sortedByDescending { it.createdAt }
@@ -145,6 +190,7 @@ class VoiceStore(private val context: Context) {
 
     /** The speaker embedding of a custom voice for one model (computed once, then cached). */
     fun customEmbedding(id: String, bundle: String, engine: PocketTtsEngine): VoicePrompt.Embedding {
+        if (!storage.isUnlocked) return VoicePrompt.Embedding.load(storage.boot(bootEmbeddingPath(id, bundle)))
         val f = embeddingFile(id, bundle)
         if (f.exists()) runCatching { return VoicePrompt.Embedding.load(f) }
         val emb = engine.encodeVoice(referenceAudio(id))
@@ -164,6 +210,12 @@ class VoiceStore(private val context: Context) {
             VoiceEntry("b:${it.key}", it.label, true, "Built-in · ${it.gender}", it.gender)
         }
         if (!spec.canClone) return builtins
+        if (!storage.isUnlocked) {
+            // Names are private; only the ids of the voices that can speak now are known.
+            return builtins + storage.boot("$BOOT_CUSTOM/$bundle").listFiles().orEmpty()
+                .filter { it.name.endsWith(".safetensors") }
+                .map { VoiceEntry("c:" + it.name.removeSuffix(".safetensors"), "Custom voice", false, "") }
+        }
         val custom = customMetas().map {
             VoiceEntry("c:${it.id}", it.name, false, describe(it), null, it.createdAt)
         }
@@ -182,7 +234,9 @@ class VoiceStore(private val context: Context) {
 
     fun exists(bundle: String, id: String): Boolean = when {
         id.startsWith("b:") -> hasBuiltin(bundle, id.removePrefix("b:"))
-        id.startsWith("c:") -> Catalog.bundle(bundle)?.canClone == true && referenceFile(id.removePrefix("c:")).exists()
+        id.startsWith("c:") -> Catalog.bundle(bundle)?.canClone == true && id.removePrefix("c:").let {
+            if (storage.isUnlocked) referenceFile(it).exists() else storage.boot(bootEmbeddingPath(it, bundle)).exists()
+        }
         else -> false
     }
 
@@ -200,5 +254,11 @@ class VoiceStore(private val context: Context) {
         pcm = AudioOps.trimSilence(pcm, 24000)
         if (pcm.size > maxSec * 24000) pcm = pcm.copyOf((maxSec * 24000).toInt())
         return Audio(AudioOps.normalize(pcm, 0.9f), 24000)
+    }
+
+    private companion object {
+        const val BUILTIN = "voices/builtin"
+        const val CUSTOM = "voices/custom"
+        const val BOOT_CUSTOM = "voices/boot-custom"
     }
 }

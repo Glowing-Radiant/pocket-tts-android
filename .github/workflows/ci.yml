@@ -27,5 +27,8 @@ jobs:
         # POCKET_TTS_BUNDLE / POCKET_TTS_MODELS / POCKET_TTS_GOLDEN are unset.
         run: ./gradlew :core:test
 
+      - name: App unit tests
+        run: ./gradlew :app:testDebugUnitTest
+
       - name: Assemble debug APK
         run: ./gradlew :app:assembleDebug

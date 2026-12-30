@@ -53,8 +53,10 @@
             </intent-filter>
         </activity>
 
+        <!-- directBootAware: speaks on the lock screen after a reboot, before the first unlock. -->
         <service
             android:name=".tts.PocketTtsService"
+            android:directBootAware="true"
             android:exported="true"
             android:label="@string/engine_name">
             <intent-filter>

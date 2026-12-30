@@ -7,6 +7,7 @@ An unofficial, fully on-device Android port of [Kyutai's Pocket TTS](https://git
   It streams audio, so speech starts after a couple of 80 ms frames. It honours the speech rate and
   pitch that TalkBack sends, using a pitch-preserving time stretch, and it exposes every voice as an
   Android `Voice`.
+  It also speaks on the lock screen after a reboot, before the first unlock (see below).
 * **A companion app** for playing with the model:
   * **Speak**: a playground with every generation knob (temperature, LSD steps, EOS padding,
     seed, first-packet size, speed, pitch). It shows latency and real-time factor, and you can
@@ -83,6 +84,22 @@ voice: Kyutai state .safetensors │ mimi_encoder.onnx(clip) ───┤
 * The transformer runs on a background thread while the caller's thread decodes and plays. Frames
   are decoded as soon as they exist, in batches of 2 → 3 → 5 → 8 → 12 frames, and every call can
   be cancelled between frames. TalkBack interrupts speech constantly, so cancellation matters.
+
+## Speaking before the first unlock
+
+After a reboot, Android keeps an app's normal storage encrypted until the phone is unlocked once. A
+screen reader needs its voice before that, so the TTS service is `directBootAware`, and `AppStorage`
+splits the app's files:
+
+* **Boot storage** (device-protected, readable as soon as Android starts): models, built-in voices
+  and settings. It also holds the voice print of each model's starred custom voice, so that voice
+  speaks on the first lock screen too.
+* **Private storage** (readable after the first unlock): the recordings, names and notes of custom
+  voices, and the voice prints of the ones that are not starred.
+
+A custom voice that is not starred becomes available at the first unlock. Until then the engine
+answers with the starred voice. Installs from 0.1 are moved over the first time the app or the TTS
+service runs after the update, which has to happen once while the phone is unlocked.
 
 ## Performance
 
