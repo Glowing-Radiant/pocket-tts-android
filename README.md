@@ -32,8 +32,14 @@ An unofficial, fully on-device Android port of [Kyutai's Pocket TTS](https://git
   * **Models**: download or delete language models. See the table below.
   * **Settings**: extra speed for screen readers, temperature, consistent delivery (seeded by the
     text), threads, decoder precision, and a link to the system TTS settings.
+  * **Updates**: when the app opens, or when you press "Check for updates" in Settings, it looks for a
+    newer release on GitHub. The update screen shows the release notes of every version you missed
+    before anything is downloaded. The APK is checked against GitHub's checksum, and Android asks before
+    installing it. You can skip a version, or turn off the check when the app opens.
 
-Nothing leaves the phone. Downloading models and built-in voices is the only network use.
+Nothing you type, record or generate leaves the phone. The network is used only to download models and
+built-in voices, and to look for and download updates of the app. The speech service itself never looks
+for updates.
 
 ## Languages
 

@@ -69,5 +69,15 @@ class Prefs(private val context: Context) {
         get() = sp.getBoolean("consent", false)
         set(v) { sp.edit { putBoolean("consent", v) }; bump() }
 
+    /** Look for a new version of the app whenever it is opened. */
+    var checkForUpdates: Boolean
+        get() = sp.getBoolean("check_updates", true)
+        set(v) { sp.edit { putBoolean("check_updates", v) }; bump() }
+
+    /** Version the user does not want to be told about again when the app opens. */
+    var skippedUpdate: String?
+        get() = sp.getString("skipped_update", null)
+        set(v) { sp.edit { putString("skipped_update", v) }; bump() }
+
     private companion object { const val NAME = "pocket_tts" }
 }

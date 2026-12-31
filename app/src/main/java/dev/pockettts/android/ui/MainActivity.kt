@@ -23,6 +23,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -33,6 +34,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.core.content.IntentCompat
 import dev.pockettts.android.PocketApp
+import dev.pockettts.android.data.Updater
+import kotlinx.coroutines.flow.first
 
 private enum class Tab(val label: String, val icon: ImageVector) {
     SPEAK("Speak", Icons.Default.GraphicEq),
@@ -55,11 +58,19 @@ class MainActivity : ComponentActivity() {
             intent?.action == null -> Tab.SETTINGS // opened from the engine's settings gear
             else -> Tab.SPEAK
         }
+        // Someone who opened a file came for something else. The service never gets here, so speaking does not go online.
+        val lookForUpdate = savedInstanceState == null && opened == null && app.prefs.checkForUpdates
+        if (lookForUpdate) app.updater.check(quiet = true)
         setContent {
             PocketTheme {
                 var tab by rememberSaveable { mutableIntStateOf(start.ordinal) }
                 val tabStates = rememberSaveableStateHolder()
                 var importing by rememberSaveable { mutableStateOf(opened) }
+                var showUpdate by rememberSaveable { mutableStateOf(false) }
+                if (lookForUpdate) LaunchedEffect(Unit) {
+                    val found = app.updater.state.first { it.phase != Updater.Phase.CHECKING }.update
+                    if (found != null && found.version != app.prefs.skippedUpdate) showUpdate = true
+                }
                 var expectModel by rememberSaveable { mutableStateOf(false) }
                 Scaffold(
                     topBar = { TopAppBar(title = { Text("Pocket TTS · ${Tab.entries[tab].label}") }) },
@@ -80,11 +91,12 @@ class MainActivity : ComponentActivity() {
                             Tab.SPEAK -> SpeakScreen(app, { tab = Tab.MODELS.ordinal }, { tab = Tab.VOICES.ordinal })
                             Tab.VOICES -> VoicesScreen(app, { tab = Tab.MODELS.ordinal }, { expectModel = false; importing = it })
                             Tab.MODELS -> ModelsScreen(app) { expectModel = true; importing = it }
-                            Tab.SETTINGS -> SettingsScreen(app)
+                            Tab.SETTINGS -> SettingsScreen(app) { showUpdate = true }
                         } }
                     }
                 }
                 importing?.let { uri -> ImportDialog(app, uri, expectModel) { importing = null } }
+                if (showUpdate) UpdateDialog(app) { showUpdate = false }
             }
         }
     }

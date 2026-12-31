@@ -22,19 +22,26 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.pockettts.android.PocketApp
+import dev.pockettts.android.data.Updater
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 @Composable
-fun SettingsScreen(app: PocketApp) {
+fun SettingsScreen(app: PocketApp, onUpdate: () -> Unit) {
     val ctx = LocalContext.current
     val prefsRev by app.prefs.changes.collectAsState()
     val status by app.models.status.collectAsState()
@@ -108,6 +115,9 @@ fun SettingsScreen(app: PocketApp) {
             OutlinedButton(onClick = { app.engines.release() }) { Text("Reload model") }
         }
 
+        SectionTitle("Updates")
+        SectionCard { UpdateSettings(app, onUpdate) }
+
         SectionTitle("About")
         SectionCard {
             Text("Pocket TTS for Android — an unofficial on-device port.", style = MaterialTheme.typography.titleSmall)
@@ -123,5 +133,37 @@ fun SettingsScreen(app: PocketApp) {
                 style = MaterialTheme.typography.bodySmall,
             )
         }
+    }
+}
+
+@Composable
+private fun UpdateSettings(app: PocketApp, onUpdate: () -> Unit) {
+    val prefsRev by app.prefs.changes.collectAsState()
+    val state by app.updater.state.collectAsState()
+    val scope = rememberCoroutineScope()
+    val checking = state.phase == Updater.Phase.CHECKING
+    val found = state.update
+    Text("You have version ${app.updater.installed}.")
+    val news = when {
+        checking -> "Checking…"
+        found != null -> "Version ${found.version} is available."
+        state.phase == Updater.Phase.UP_TO_DATE -> "This is the newest version."
+        else -> state.error
+    }
+    if (news != null) Text(
+        news, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        color = if (state.error != null && found == null) MaterialTheme.colorScheme.error else Color.Unspecified,
+    )
+    if (found != null) Button(onClick = onUpdate) { Text("See what's new") }
+    else OutlinedButton(onClick = {
+        val check = app.updater.check()
+        scope.launch { check?.join(); if (app.updater.state.value.update != null) onUpdate() }
+    }, enabled = !checking) { Text("Check for updates") }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Check when the app opens")
+            Text("Asks GitHub for the list of releases. Nothing about you or your voices is sent.", style = MaterialTheme.typography.bodySmall)
+        }
+        Switch(checked = remember(prefsRev) { app.prefs.checkForUpdates }, onCheckedChange = { app.prefs.checkForUpdates = it })
     }
 }

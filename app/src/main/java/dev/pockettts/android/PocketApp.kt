@@ -14,6 +14,7 @@ import dev.pockettts.android.data.ModelImporter
 import dev.pockettts.android.data.ModelStore
 import dev.pockettts.android.data.Prefs
 import dev.pockettts.android.data.SystemVoices
+import dev.pockettts.android.data.Updater
 import dev.pockettts.android.data.VoiceStore
 import dev.pockettts.android.engine.EngineManager
 import kotlinx.coroutines.CoroutineScope
@@ -24,6 +25,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -48,6 +50,8 @@ class PocketApp : Application() {
         private set
     lateinit var modelImporter: ModelImporter
         private set
+    lateinit var updater: Updater
+        private set
     private val unlockHandled = AtomicBoolean()
 
     override fun onCreate() {
@@ -60,6 +64,7 @@ class PocketApp : Application() {
         engines = EngineManager(models, voices, prefs)
         systemVoices = SystemVoices(models, voices, prefs::bundleForLanguage)
         modelImporter = ModelImporter(this, storage, models, voices, engines)
+        updater = Updater(packageManager.getPackageInfo(packageName, 0).versionName.orEmpty(), scope) { File(cacheDir, "updates") }
         if (!storage.isUnlocked) {
             Log.i(TAG, "Started before the first unlock")
             ContextCompat.registerReceiver(this, object : BroadcastReceiver() {
