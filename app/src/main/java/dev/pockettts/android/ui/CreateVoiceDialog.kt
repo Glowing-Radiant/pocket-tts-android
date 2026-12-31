@@ -260,7 +260,7 @@ private fun ReviewPane(app: PocketApp, lab: VoiceLab, draft: VoiceDraft, consent
 
     SectionCard {
         Text("New voice ready", style = MaterialTheme.typography.titleMedium)
-        Text("${draft.embedding.frames} frames from %.1f s of audio · ${draft.note}".format(draft.reference.durationSec), style = MaterialTheme.typography.bodySmall)
+        Text(draft.summary, style = MaterialTheme.typography.bodySmall)
     }
     OutlinedTextField(text, { text = it }, label = { Text("Preview text") }, modifier = Modifier.fillMaxWidth())
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -21,7 +21,10 @@ class VoiceDraft(
     val embedding: VoicePrompt.Embedding,
     val origin: VoiceOrigin,
     val note: String,
-)
+) {
+    /** Only the number is formatted: the note may contain "%", as in "Alba 50% + Marius 50%". */
+    val summary: String get() = "${embedding.frames} frames from ${"%.1f".format(reference.durationSec)} s of audio · $note"
+}
 
 /**
  * The voice creation toolbox. All calls block (run them off the main thread) and share the
