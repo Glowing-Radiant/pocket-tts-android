@@ -10,7 +10,7 @@ import java.net.URL
 
 /** Plain HTTPS downloads with resume (Range) and progress, into `<dest>.part` then renamed. */
 object Downloader {
-    private const val USER_AGENT = "PocketTTS-Android/0.2"
+    private const val USER_AGENT = "PocketTTS-Android/0.3"
 
     fun open(url: String, rangeFrom: Long = 0): HttpURLConnection {
         var current = URL(url)

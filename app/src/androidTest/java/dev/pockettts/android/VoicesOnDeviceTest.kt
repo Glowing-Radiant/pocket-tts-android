@@ -47,7 +47,10 @@ class VoicesOnDeviceTest {
             for (m in app.voices.customMetas()) assertTrue("${m.name} is missing", names.any { it.startsWith(m.name) })
             assertTrue(names.none { it.startsWith("pocket-") })
 
-            val spec = app.models.installed().first()
+            // The model chosen for its language, which need not be the first one.
+            val first = app.models.installed().first()
+            val chosen = app.prefs.bundleForLanguage(first.locale.language)
+            val spec = app.models.installed().firstOrNull { it.id == chosen } ?: first
             val starred = app.systemVoices.nameOf(spec.id, app.engines.resolveVoice(spec.id, null)!!)
             tts.language = spec.locale
             assertEquals(starred, tts.voice.name)
