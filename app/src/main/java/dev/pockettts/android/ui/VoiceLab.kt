@@ -25,7 +25,8 @@ class VoiceDraft(
 
 /**
  * The voice creation toolbox. All calls block (run them off the main thread) and share the
- * engine with the TTS service, which pre-empts them when a screen reader speaks.
+ * engine with the TTS service. A screen reader that speaks meanwhile goes first, and making the
+ * voice then carries on; only the caller's token cancels it.
  */
 class VoiceLab(private val app: PocketApp) {
     private val engines get() = app.engines
@@ -48,11 +49,10 @@ class VoiceLab(private val app: PocketApp) {
     }
 
     /** Has a voice read the reference text (a few seconds of varied speech). */
-    fun render(bundle: String, voiceId: String, temperature: Float, seed: Long, token: PocketTtsEngine.CancelToken): Audio {
-        val parts = ArrayList<FloatArray>()
-        engines.synthesize(bundle, voiceId, Catalog.referenceText(bundle), SynthesisParams(temperature = temperature, seed = seed, playbackRate = OFFLINE), token) { parts.add(it) }
-        return Audio(AudioOps.concat(parts), 24000)
-    }
+    fun render(bundle: String, voiceId: String, temperature: Float, seed: Long, token: PocketTtsEngine.CancelToken): Audio =
+        engines.render(Catalog.referenceText(bundle), SynthesisParams(temperature = temperature, seed = seed, playbackRate = OFFLINE), token) { speak ->
+            speak(engines.voice(bundle, voiceId))
+        }
 
     /**
      * Remix: the base voice reads a reference text with extra sampling variation, the result is
@@ -60,7 +60,6 @@ class VoiceLab(private val app: PocketApp) {
      */
     fun remix(bundle: String, baseVoice: String, semitones: Float, variation: Float, seed: Long, token: PocketTtsEngine.CancelToken): VoiceDraft {
         val spoken = render(bundle, baseVoice, variation, seed, token)
-        check(!token.isCancelled) { "Cancelled" }
         val shifted = Audio(AudioOps.tapeShift(spoken.samples, 24000, semitones), 24000)
         val name = app.voices.displayName(baseVoice)
         return clone(bundle, shifted, VoiceOrigin.REMIX, "from $name, ${"%+.1f".format(semitones)} st").let {
@@ -76,14 +75,10 @@ class VoiceLab(private val app: PocketApp) {
     fun blend(bundle: String, a: String, b: String, weightOfB: Float, seed: Long, token: PocketTtsEngine.CancelToken): VoiceDraft {
         val eng = engines.engine(bundle)
         val ea = eng.encodeVoice(render(bundle, a, 0.3f, seed, token))
-        check(!token.isCancelled) { "Cancelled" }
         val eb = eng.encodeVoice(render(bundle, b, 0.3f, seed, token))
-        check(!token.isCancelled) { "Cancelled" }
         val mixed = VoicePrompt.Embedding.blend(ea, eb, weightOfB)
         val spoken = engines.conditionTransient(bundle, mixed).use { cv ->
-            val parts = ArrayList<FloatArray>()
-            eng.synthesize(Catalog.referenceText(bundle), cv, SynthesisParams(seed = seed, playbackRate = OFFLINE), token, onAudio = { parts.add(it) })
-            Audio(AudioOps.concat(parts), 24000)
+            engines.render(Catalog.referenceText(bundle), SynthesisParams(seed = seed, playbackRate = OFFLINE), token) { speak -> speak(cv) }
         }
         val note = "${app.voices.displayName(a)} ${(100 - weightOfB * 100).toInt()}% + ${app.voices.displayName(b)} ${(weightOfB * 100).toInt()}%"
         return VoiceDraft(bundle, app.voices.prepareReference(spoken), mixed, VoiceOrigin.BLEND, note)

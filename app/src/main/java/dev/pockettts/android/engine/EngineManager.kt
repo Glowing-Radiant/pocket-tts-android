@@ -6,6 +6,8 @@ import dev.pockettts.android.data.ModelStore
 import dev.pockettts.android.data.Prefs
 import dev.pockettts.android.data.VoiceStore
 import dev.pockettts.core.Audio
+import dev.pockettts.core.AudioOps
+import dev.pockettts.core.BackgroundPasses
 import dev.pockettts.core.EngineOptions
 import dev.pockettts.core.NumberText
 import dev.pockettts.core.PocketTtsEngine
@@ -42,6 +44,7 @@ class EngineManager(
     /** One lock per model, held while it loads or conditions a voice. */
     private val bundleLocks = ConcurrentHashMap<String, Any>()
     @Volatile private var current: PocketTtsEngine.CancelToken? = null
+    private val background = BackgroundPasses()
 
     fun isLoaded(bundle: String): Boolean = synchronized(lock) { bundle in loaded }
 
@@ -171,6 +174,7 @@ class EngineManager(
     fun newJob(): PocketTtsEngine.CancelToken {
         val t = PocketTtsEngine.CancelToken()
         current?.cancel()
+        background.interrupt()
         current = t
         return t
     }
@@ -185,9 +189,27 @@ class EngineManager(
         token: PocketTtsEngine.CancelToken,
         onAudio: (FloatArray) -> Unit,
     ): SynthesisStats {
-        val v = voice(bundle, voiceId)
-        if (token.isCancelled) return SynthesisStats(0, 0, 0.0, -1, 0, true)
-        return v.engine.synthesize(text, v, params, token, onAudio = onAudio)
+        return background.whileSpeaking {
+            val v = voice(bundle, voiceId)
+            if (token.isCancelled) SynthesisStats(0, 0, 0.0, -1, 0, true)
+            else v.engine.synthesize(text, v, params, token, onAudio = onAudio)
+        }
+    }
+
+    /**
+     * Speaks [text] into a buffer, for making voices. Anything that speaks aloud, such as a screen reader
+     * announcing the progress, goes first; the text is then started again. [withVoice] lends the voice
+     * to speak with. Throws [java.util.concurrent.CancellationException] once [token] is cancelled.
+     */
+    fun render(
+        text: String,
+        params: SynthesisParams,
+        token: PocketTtsEngine.CancelToken,
+        withVoice: ((PocketTtsEngine.ConditionedVoice) -> Unit) -> Unit,
+    ): Audio = background.run(token) { pass ->
+        val parts = ArrayList<FloatArray>()
+        withVoice { v -> v.engine.synthesize(text, v, params, pass) { parts.add(it) } }
+        Audio(AudioOps.concat(parts), 24000)
     }
 
     /** Unloads one model, or all of them (settings changed, model deleted, memory pressure). */

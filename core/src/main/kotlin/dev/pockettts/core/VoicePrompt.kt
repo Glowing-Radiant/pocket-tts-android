@@ -4,6 +4,7 @@ import java.io.File
 import java.nio.ByteBuffer
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sqrt
 
 /** What a voice is conditioned on. */
 sealed class VoicePrompt {
@@ -22,18 +23,18 @@ sealed class VoicePrompt {
         fun truncated(maxFrames: Int): Embedding =
             if (frames <= maxFrames) this else Embedding(maxFrames, dim, data.copyOf(maxFrames * dim))
 
-        /** Linear time-stretch of the frame sequence to [newFrames] frames. */
-        fun resampledTo(newFrames: Int): Embedding {
-            if (newFrames == frames) return this
-            val out = FloatArray(newFrames * dim)
-            for (i in 0 until newFrames) {
-                val src = if (newFrames == 1) 0.0 else i.toDouble() * (frames - 1) / (newFrames - 1)
-                val a = src.toInt().coerceIn(0, frames - 1)
-                val b = min(a + 1, frames - 1)
-                val w = (src - a).toFloat()
-                for (d in 0 until dim) out[i * dim + d] = data[a * dim + d] * (1 - w) + data[b * dim + d] * w
+        /** The frames without their mean, each scaled to length 1. */
+        private fun soundsOnly(): FloatArray {
+            val mean = FloatArray(dim)
+            for (i in data.indices) mean[i % dim] += data[i] / frames
+            val out = FloatArray(data.size) { data[it] - mean[it % dim] }
+            for (f in 0 until frames) {
+                var n = 0f
+                for (d in f * dim until (f + 1) * dim) n += out[d] * out[d]
+                val scale = 1 / max(sqrt(n), 1e-6f)
+                for (d in f * dim until (f + 1) * dim) out[d] *= scale
             }
-            return Embedding(newFrames, dim, out)
+            return out
         }
 
         companion object {
@@ -47,17 +48,57 @@ sealed class VoicePrompt {
             }
 
             /**
-             * Frame-wise interpolation of two embeddings (experimental "voice blending"). Both are
-             * stretched to a common length first; works best when both prompts say the same text.
+             * Frame-wise interpolation of two embeddings of the same text (experimental "voice blending").
+             * The voices never speak in step, so their frames are paired by sound first ([align]): mixing
+             * different sounds gives a voice that resembles neither. The voice with more weight sets the timing.
              */
             fun blend(a: Embedding, b: Embedding, weightOfB: Float): Embedding {
                 require(a.dim == b.dim) { "Embedding dims differ" }
-                val n = max(a.frames, b.frames)
-                val ra = a.resampledTo(n)
-                val rb = b.resampledTo(n)
                 val w = weightOfB.coerceIn(0f, 1f)
-                return Embedding(n, a.dim, FloatArray(n * a.dim) { ra.data[it] * (1 - w) + rb.data[it] * w })
+                if (w > 0.5f) return blend(b, a, 1 - w)
+                val dim = a.dim
+                val partner = FloatArray(a.data.size) // for each frame of a, the mean of its frames in b
+                val count = IntArray(a.frames)
+                for ((i, j) in align(a, b)) {
+                    count[i]++
+                    for (d in 0 until dim) partner[i * dim + d] += b.data[j * dim + d]
+                }
+                return Embedding(a.frames, dim, FloatArray(a.data.size) { a.data[it] * (1 - w) + partner[it] / count[it / dim] * w })
             }
+
+            /**
+             * Dynamic time warping: pairs of frames that sound alike, in order, covering every frame of both.
+             * What sets a voice apart from the other throughout is removed before frames are compared.
+             */
+            internal fun align(a: Embedding, b: Embedding): List<Pair<Int, Int>> {
+                require(a.frames > 0 && b.frames > 0) { "Empty embedding" }
+                val x = a.soundsOnly()
+                val y = b.soundsOnly()
+                val cost = Array(a.frames + 1) { DoubleArray(b.frames + 1) { Double.POSITIVE_INFINITY } }
+                cost[0][0] = 0.0
+                for (i in 1..a.frames) for (j in 1..b.frames) {
+                    var similarity = 0f
+                    for (d in 0 until a.dim) similarity += x[(i - 1) * a.dim + d] * y[(j - 1) * a.dim + d]
+                    cost[i][j] = 1 - similarity + min(cost[i - 1][j - 1], min(cost[i - 1][j], cost[i][j - 1]) + HOLD_COST)
+                }
+                val path = ArrayList<Pair<Int, Int>>()
+                var i = a.frames
+                var j = b.frames
+                while (i > 0 && j > 0) {
+                    path.add(i - 1 to j - 1)
+                    val step = cost[i - 1][j - 1]
+                    val held = min(cost[i - 1][j], cost[i][j - 1]) + HOLD_COST
+                    when {
+                        step <= held -> { i--; j-- }
+                        cost[i - 1][j] <= cost[i][j - 1] -> i--
+                        else -> j--
+                    }
+                }
+                return path.asReversed()
+            }
+
+            /** Discourages holding one voice still while the other moves on. */
+            private const val HOLD_COST = 0.1
         }
     }
 

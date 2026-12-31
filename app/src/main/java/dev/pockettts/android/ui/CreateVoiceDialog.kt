@@ -83,15 +83,17 @@ fun CreateVoiceDialog(app: PocketApp, bundle: String, mode: CreateMode, onDismis
     DisposableEffect(Unit) { onDispose { token?.cancel() } }
 
     fun run(label: String, block: (PocketTtsEngine.CancelToken) -> VoiceDraft) {
-        val t = app.engines.newJob(); token = t
+        // Not newJob(): that one ends as soon as a screen reader speaks, and it reads out [label].
+        val t = PocketTtsEngine.CancelToken(); token = t
         working = label; error = null
         scope.launch {
             try {
-                draft = withContext(Dispatchers.Default) { block(t) }
+                val made = withContext(Dispatchers.Default) { block(t) }
+                if (!t.isCancelled) draft = made
             } catch (e: Throwable) {
                 if (!t.isCancelled) error = e.message ?: e.toString()
             } finally {
-                working = null
+                if (token === t) working = null
             }
         }
     }

@@ -477,11 +477,11 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
 
     // ---------------------------------------------------------------- synthesis
 
-    /** Signals cancellation to a running [synthesize] call. */
-    class CancelToken {
+    /** Signals cancellation to a running [synthesize] call. Cancelling [parent] cancels this one too, but not the reverse. */
+    class CancelToken(private val parent: CancelToken? = null) {
         private val flag = AtomicBoolean(false)
         fun cancel() = flag.set(true)
-        val isCancelled: Boolean get() = flag.get()
+        val isCancelled: Boolean get() = flag.get() || parent?.isCancelled == true
     }
 
     private sealed class Item {
